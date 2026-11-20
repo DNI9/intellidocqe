@@ -1,9 +1,9 @@
-import { randomUUID } from 'node:crypto';
-import express, { type ErrorRequestHandler } from 'express';
-import cors from 'cors';
-import helmet from 'helmet';
 import type { ApiConfig } from '@intellidocqe/config';
 import type { Logger } from '@intellidocqe/observability';
+import cors from 'cors';
+import express, { type ErrorRequestHandler } from 'express';
+import helmet from 'helmet';
+import { randomUUID } from 'node:crypto';
 
 export const errorHandler: ErrorRequestHandler = (
   error: unknown,
@@ -32,6 +32,7 @@ export const errorHandler: ErrorRequestHandler = (
       requestId: res.getHeader('x-request-id'),
     });
 };
+
 export function createApp(config: ApiConfig, logger: Logger) {
   const app = express();
   app.disable('x-powered-by');
@@ -58,6 +59,7 @@ export function createApp(config: ApiConfig, logger: Logger) {
     );
     next();
   });
+
   app.use(helmet());
   app.use(cors({ origin: config.CORS_ORIGINS, credentials: false }));
   app.use(express.json({ limit: '1mb', strict: true }));
@@ -75,6 +77,7 @@ export function createApp(config: ApiConfig, logger: Logger) {
         requestId: res.getHeader('x-request-id'),
       });
   });
+
   const logError: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     const log: Logger = res.locals['logger'] as Logger;
     // Parser errors can contain submitted body text, including in their message.

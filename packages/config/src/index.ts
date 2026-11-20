@@ -11,6 +11,7 @@ const common = z.object({
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
 });
+
 const api = common.extend({
   SHUTDOWN_TIMEOUT_MS: z.coerce
     .number()
@@ -41,8 +42,10 @@ const api = common.extend({
       ),
     ),
 });
+
 export type ApiConfig = z.infer<typeof api>;
 export type WorkerConfig = z.infer<typeof common>;
+
 export function loadEnvironment(): void {
   const path = resolve(
     fileURLToPath(new URL('../../../', import.meta.url)),
@@ -50,9 +53,11 @@ export function loadEnvironment(): void {
   );
   if (existsSync(path)) process.loadEnvFile(path);
 }
+
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   return api.parse(env);
 }
+
 export function loadWorkerConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): WorkerConfig {

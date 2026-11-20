@@ -1,11 +1,13 @@
-import { createServer, type Server } from 'node:http';
-import { once } from 'node:events';
-import { afterEach, describe, expect, it, vi } from 'vitest';
 import { loadApiConfig } from '@intellidocqe/config';
 import { createLogger, type Logger } from '@intellidocqe/observability';
 import express from 'express';
+import { once } from 'node:events';
+import { createServer, type Server } from 'node:http';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, errorHandler } from '../src/app.js';
+
 let server: Server | undefined;
+
 afterEach(async () => {
   if (server) {
     const current = server;
@@ -15,6 +17,7 @@ afterEach(async () => {
     );
   }
 });
+
 async function listen(app: ReturnType<typeof express>) {
   server = createServer(app);
   server.listen(0, '127.0.0.1');
@@ -24,6 +27,7 @@ async function listen(app: ReturnType<typeof express>) {
     throw new Error('No server address');
   return `http://127.0.0.1:${address.port}`;
 }
+
 describe('HTTP foundation', () => {
   it('serves health with security headers and request ID', async () => {
     const url = await listen(
@@ -38,6 +42,7 @@ describe('HTTP foundation', () => {
     expect(response.headers.has('x-content-type-options')).toBe(true);
     expect(response.headers.has('x-powered-by')).toBe(false);
   });
+
   it('returns not found and rejects malformed JSON', async () => {
     const url = await listen(
       createApp(loadApiConfig({}), createLogger('test', 'silent')),
@@ -53,6 +58,7 @@ describe('HTTP foundation', () => {
       ).status,
     ).toBe(400);
   });
+
   it('sanitizes unexpected errors', async () => {
     const app = express();
     app.use(() => {
@@ -81,6 +87,7 @@ it('does not log malformed submitted bodies', async () => {
   expect(warn).toHaveBeenCalled();
   expect(JSON.stringify(warn.mock.calls)).not.toContain('sensitive-value');
 });
+
 it('enforces body limit and CORS allow list', async () => {
   const url = await listen(
     createApp(
