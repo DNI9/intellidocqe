@@ -1,0 +1,48 @@
+# Use together with the repository's compose.yaml.
+# The API remains bound to host loopback; terminate HTTPS at a reverse proxy.
+services:
+  api:
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: '3000'
+      LOG_LEVEL: '${LOG_LEVEL:-info}'
+      CORS_ORIGINS: '${CORS_ORIGINS:-}'
+      SHUTDOWN_TIMEOUT_MS: '10000'
+    stop_grace_period: 15s
+    cpus: '${API_CPUS:-1.0}'
+    mem_limit: '${API_MEMORY_LIMIT:-512m}'
+    pids_limit: 128
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
+
+  worker:
+    restart: unless-stopped
+    init: true
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: '${LOG_LEVEL:-info}'
+    stop_grace_period: 15s
+    cpus: '${WORKER_CPUS:-1.0}'
+    mem_limit: '${WORKER_MEMORY_LIMIT:-256m}'
+    pids_limit: 128
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'

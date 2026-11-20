@@ -1,0 +1,26 @@
+{
+  "name": "@intellidocqe/worker",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal worker runtime.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "dev": "node --watch --import tsx src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@intellidocqe/config": "0.0.0",
+    "@intellidocqe/observability": "0.0.0"
+  }
+}

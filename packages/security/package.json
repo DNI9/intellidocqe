@@ -1,0 +1,21 @@
+{
+  "name": "@intellidocqe/security",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Future authentication, tenant context and authorization.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {}
+}

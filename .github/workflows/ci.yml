@@ -1,0 +1,27 @@
+name: Backend foundation
+on: [push, pull_request]
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run format:check
+      - run: docker compose config --quiet
+      - run: docker compose build
+      - name: Container smoke test
+        run: |
+          docker compose up -d --wait --wait-timeout 60 api worker
+          curl --fail --retry 5 --retry-delay 1 http://127.0.0.1:3000/health
+          docker compose logs worker | grep 'worker ready'
+      - name: Stop containers
+        if: always()
+        run: docker compose down

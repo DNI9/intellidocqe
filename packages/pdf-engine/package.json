@@ -1,0 +1,21 @@
+{
+  "name": "@intellidocqe/pdf-engine",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Future PDF engine abstraction and worker-only implementations.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b"
+  },
+  "dependencies": {}
+}

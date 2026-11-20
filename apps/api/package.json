@@ -1,0 +1,33 @@
+{
+  "name": "@intellidocqe/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Minimal api runtime.",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "typecheck": "tsc -b",
+    "dev": "node --watch --import tsx src/index.ts",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@intellidocqe/config": "0.0.0",
+    "@intellidocqe/observability": "0.0.0",
+    "express": "5.3.0",
+    "helmet": "8.1.0",
+    "cors": "2.8.6"
+  },
+  "devDependencies": {
+    "@types/express": "5.0.6",
+    "@types/cors": "2.8.19"
+  }
+}
