@@ -5,8 +5,10 @@ import { startWorker } from './bootstrap.js';
 loadEnvironment();
 const config = loadWorkerConfig();
 const logger = createLogger('worker', config.LOG_LEVEL);
+const worker = startWorker(config, logger);
+
 function shutdown(code: number): void {
-  worker?.stop();
+  worker.stop();
   process.exitCode = Math.max(Number(process.exitCode ?? 0), code);
 }
 process.on('SIGTERM', () => shutdown(0));
@@ -19,5 +21,3 @@ process.once('unhandledRejection', (error: unknown) => {
   logger.fatal({ err: error }, 'unhandled rejection');
   shutdown(1);
 });
-
-const worker = startWorker(config, logger);

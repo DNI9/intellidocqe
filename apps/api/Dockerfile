@@ -1,11 +1,12 @@
 FROM node:26.13.1-bookworm-slim AS build
+ENV HUSKY=0
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY packages/ ./packages/
 COPY apps/ ./apps/
 COPY tsconfig*.json ./
 RUN npm ci && npm run build
-RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --workspace=@intellidocqe/api --workspace=@intellidocqe/config --workspace=@intellidocqe/observability
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --ignore-scripts --workspace=@intellidocqe/api --workspace=@intellidocqe/config --workspace=@intellidocqe/observability
 
 FROM node:26.13.1-bookworm-slim AS runtime
 ENV NODE_ENV=production
