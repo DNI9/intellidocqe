@@ -1,3 +1,5 @@
+import { createDocumentAcquisitionService } from '@intellidocqe/application';
+import { createLocalFolderSource } from '@intellidocqe/source-connectors';
 import { loadApiConfig, loadEnvironment } from '@intellidocqe/config';
 import { createLogger } from '@intellidocqe/observability';
 import { createServer } from 'node:http';
@@ -7,7 +9,15 @@ loadEnvironment();
 
 const config = loadApiConfig();
 const logger = createLogger('api', config.LOG_LEVEL);
-const server = createServer(createApp(config, logger));
+const documents = config.LOCAL_DOCUMENT_API_ENABLED
+  ? createDocumentAcquisitionService(
+      createLocalFolderSource(
+        config.LOCAL_DOCUMENT_DIR,
+        config.MAX_DOCUMENT_SIZE_MB * 1024 * 1024,
+      ),
+    )
+  : undefined;
+const server = createServer(createApp(config, logger, documents));
 
 server.requestTimeout = 30000;
 server.headersTimeout = 15000;

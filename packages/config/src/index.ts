@@ -21,6 +21,13 @@ const api = common.extend({
     .default(10000),
   HOST: z.string().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  LOCAL_DOCUMENT_API_ENABLED: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true'),
+  DOCUMENT_SOURCE: z.enum(['local']).default('local'),
+  LOCAL_DOCUMENT_DIR: z.string().min(1).default('./local-documents'),
+  MAX_DOCUMENT_SIZE_MB: z.coerce.number().int().min(1).max(100).default(10),
   CORS_ORIGINS: z
     .string()
     .default('')
@@ -55,7 +62,16 @@ export function loadEnvironment(): void {
 }
 
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
-  return api.parse(env);
+  const config = api.parse(env);
+  if (config.LOCAL_DOCUMENT_API_ENABLED) {
+    if (config.NODE_ENV === 'production') {
+      throw new Error('Local document API cannot be enabled in production');
+    }
+    if (!['127.0.0.1', '::1', 'localhost'].includes(config.HOST)) {
+      throw new Error('Local document API requires a loopback HOST');
+    }
+  }
+  return config;
 }
 
 export function loadWorkerConfig(

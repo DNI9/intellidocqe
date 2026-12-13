@@ -1,0 +1,14 @@
+{
+  "extends": "../../../tsconfig.tests.json",
+  "compilerOptions": {
+    "composite": true,
+    "rootDir": "../..",
+    "types": ["node", "vitest/globals"]
+  },
+  "include": ["./**/*.ts"],
+  "references": [
+    {
+      "path": "../"
+    }
+  ]
+}

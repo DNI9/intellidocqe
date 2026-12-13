@@ -1,3 +1,5 @@
+import type { DocumentAcquisitionService } from '@intellidocqe/application';
+import { DocumentError } from '@intellidocqe/application';
 import type { ApiConfig } from '@intellidocqe/config';
 import type { Logger } from '@intellidocqe/observability';
 import cors from 'cors';
@@ -33,7 +35,11 @@ export const errorHandler: ErrorRequestHandler = (
     });
 };
 
-export function createApp(config: ApiConfig, logger: Logger) {
+export function createApp(
+  config: ApiConfig,
+  logger: Logger,
+  documents?: DocumentAcquisitionService,
+) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -66,6 +72,71 @@ export function createApp(config: ApiConfig, logger: Logger) {
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
   });
+  if (config.LOCAL_DOCUMENT_API_ENABLED && documents) {
+    const route = '/api/v1/documents/:documentId';
+    const handleError = (error: unknown, res: express.Response) => {
+      const code = error instanceof DocumentError ? error.code : 'UNAVAILABLE';
+      const status =
+        code === 'INVALID_ID'
+          ? 400
+          : code === 'TOO_LARGE'
+            ? 413
+            : code === 'INVALID_PDF'
+              ? 422
+              : 500;
+      res
+        .status(status)
+        .type('application/problem+json')
+        .json({
+          type: 'about:blank',
+          title: 'Document retrieval failed',
+          status,
+          code,
+          requestId: res.getHeader('x-request-id'),
+        });
+    };
+    app.get(`${route}/status`, async (req, res) => {
+      try {
+        const documentId = String(req.params['documentId']);
+        const status = await documents.status(documentId);
+        res.json({ documentId, source: 'local', status });
+      } catch (error) {
+        handleError(error, res);
+      }
+    });
+    let activeDownloads = 0;
+    app.get(`${route}/content`, async (req, res) => {
+      if (activeDownloads >= 4) {
+        res.setHeader('Retry-After', '2');
+        res.status(503).json({ status: 'BUSY' });
+        return;
+      }
+      activeDownloads += 1;
+      try {
+        const documentId = String(req.params['documentId']);
+        const bytes = await documents.content(documentId);
+        if (!bytes) {
+          res.setHeader('Retry-After', '2');
+          res
+            .status(202)
+            .json({ documentId, source: 'local', status: 'PENDING' });
+          return;
+        }
+        res
+          .status(200)
+          .set({
+            'Content-Type': 'application/pdf',
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          })
+          .send(Buffer.from(bytes));
+      } catch (error) {
+        handleError(error, res);
+      } finally {
+        activeDownloads -= 1;
+      }
+    });
+  }
   app.use((_req, res) => {
     res
       .status(404)

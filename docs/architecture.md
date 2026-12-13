@@ -32,3 +32,12 @@ Configuration, logging, runtime bootstrap, and the persistence foundation are im
 8. Run the root checks before merging. Changes to shared contracts need review by both runtime owners.
 
 `/health` reports process liveness only. It does not imply authentication, dependency readiness or production readiness.
+
+## Development-only local document acquisition
+
+`packages/application` defines the document source port and acquisition service.
+`packages/source-connectors` implements the local filesystem adapter. The API
+composition root enables the connector only when explicitly configured outside
+production; routes never access the filesystem directly. See README for the
+atomic file publication protocol and API endpoints. This does not create runs,
+trigger generation, or perform PDF comparisons.

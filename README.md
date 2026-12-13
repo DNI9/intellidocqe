@@ -56,3 +56,26 @@ docker compose -f compose.yaml -f compose.production.yaml up --build -d --wait -
 ```
 
 The API binds to host loopback on port 3000. Put HTTPS in front before public access. Set container environment explicitly in Compose. Resource limits are starting values, not capacity-tested sizing. CI builds both images and smoke-tests `/health` and worker startup.
+
+## Local PDF acquisition (development only)
+
+Set `HOST=127.0.0.1`, `LOCAL_DOCUMENT_API_ENABLED=true`, and `LOCAL_DOCUMENT_DIR` to a dedicated
+trusted folder (default `./local-documents`). Start the API with `npm run dev:api`.
+The endpoints are disabled by default and cannot be enabled with
+`NODE_ENV=production`. The Docker Compose API mounts `./local-documents` read-only;
+The local-only endpoints are intended for host-side development, not the
+containerized API: the API must bind to loopback when enabled.
+
+Publish `run-123.pdf` by writing `run-123.pdf.tmp` first and renaming it after
+closing the writer. Do not publish files through the API. Call:
+
+- `GET /api/v1/documents/run-123/status` for `PENDING` or `READY`.
+- `GET /api/v1/documents/run-123/content` for PDF bytes, or HTTP 202 with
+  `Retry-After` while pending.
+
+Only simple document IDs (`A-Z`, `a-z`, digits, underscore, hyphen) are accepted.
+The connector rejects symlinks, invalid signatures, and oversized files.
+`MAX_DOCUMENT_SIZE_MB` defaults to 10 and is limited to 100. This only checks
+PDF header bytes; full PDF validation belongs to the PDF engine. This local
+endpoint is **not authenticated** and must not be exposed beyond a trusted
+local development environment.

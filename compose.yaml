@@ -10,6 +10,10 @@ services:
       NODE_ENV: production
       PORT: '3000'
       LOG_LEVEL: info
+      LOCAL_DOCUMENT_API_ENABLED: '${LOCAL_DOCUMENT_API_ENABLED:-false}'
+      LOCAL_DOCUMENT_DIR: /app/local-documents
+    volumes:
+      - ./local-documents:/app/local-documents:ro
     read_only: true
     tmpfs:
       - /tmp

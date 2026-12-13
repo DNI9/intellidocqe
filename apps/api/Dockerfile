@@ -6,7 +6,7 @@ COPY packages/ ./packages/
 COPY apps/ ./apps/
 COPY tsconfig*.json ./
 RUN npm ci && npm run build
-RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --ignore-scripts --workspace=@intellidocqe/api --workspace=@intellidocqe/config --workspace=@intellidocqe/observability
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --ignore-scripts --workspace=@intellidocqe/api --workspace=@intellidocqe/config --workspace=@intellidocqe/observability --workspace=@intellidocqe/application --workspace=@intellidocqe/source-connectors
 
 FROM node:26.13.1-bookworm-slim AS runtime
 ENV NODE_ENV=production
@@ -17,6 +17,10 @@ COPY --from=build --chown=node:node /app/packages/config/package.json ./packages
 COPY --from=build --chown=node:node /app/packages/config/dist ./packages/config/dist
 COPY --from=build --chown=node:node /app/packages/observability/package.json ./packages/observability/package.json
 COPY --from=build --chown=node:node /app/packages/observability/dist ./packages/observability/dist
+COPY --from=build --chown=node:node /app/packages/application/package.json ./packages/application/package.json
+COPY --from=build --chown=node:node /app/packages/application/dist ./packages/application/dist
+COPY --from=build --chown=node:node /app/packages/source-connectors/package.json ./packages/source-connectors/package.json
+COPY --from=build --chown=node:node /app/packages/source-connectors/dist ./packages/source-connectors/dist
 COPY --from=build --chown=node:node /app/apps/api/package.json ./apps/api/package.json
 COPY --from=build --chown=node:node /app/apps/api/dist ./apps/api/dist
 USER node

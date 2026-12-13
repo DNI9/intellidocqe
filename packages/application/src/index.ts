@@ -76,3 +76,37 @@ export interface ComparisonRunRepository {
   createQueued(input: QueuedRunInput): Promise<ComparisonRun>;
   findById(id: string): Promise<ComparisonRun | null>;
 }
+
+/** Document IDs are opaque references, never filesystem paths. */
+export const documentIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
+export type DocumentState = 'PENDING' | 'READY';
+export interface DocumentSource {
+  checkAvailability(id: string): Promise<DocumentState>;
+  retrieve(id: string): Promise<Uint8Array | null>;
+}
+export class DocumentError extends Error {
+  constructor(
+    readonly code: 'INVALID_ID' | 'TOO_LARGE' | 'INVALID_PDF' | 'UNAVAILABLE',
+  ) {
+    super(code);
+    this.name = 'DocumentError';
+  }
+}
+export function createDocumentAcquisitionService(source: DocumentSource) {
+  function validate(id: string): void {
+    if (!documentIdPattern.test(id)) throw new DocumentError('INVALID_ID');
+  }
+  return {
+    async status(id: string): Promise<DocumentState> {
+      validate(id);
+      return source.checkAvailability(id);
+    },
+    async content(id: string): Promise<Uint8Array | null> {
+      validate(id);
+      return source.retrieve(id);
+    },
+  };
+}
+export type DocumentAcquisitionService = ReturnType<
+  typeof createDocumentAcquisitionService
+>;
