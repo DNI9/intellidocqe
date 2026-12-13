@@ -15,7 +15,14 @@
     {
       "path": "../../packages/observability"
     },
-    { "path": "../../packages/application" },
-    { "path": "../../packages/source-connectors" }
+    {
+      "path": "../../packages/application"
+    },
+    {
+      "path": "../../packages/source-connectors"
+    },
+    {
+      "path": "../../packages/persistence"
+    }
   ]
 }

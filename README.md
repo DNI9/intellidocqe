@@ -79,3 +79,7 @@ The connector rejects symlinks, invalid signatures, and oversized files.
 PDF header bytes; full PDF validation belongs to the PDF engine. This local
 endpoint is **not authenticated** and must not be exposed beyond a trusted
 local development environment.
+
+## Comparison-run API
+
+See `docs/comparison-run-api.md` for the local-development create/get/list API. It does not trigger PDF processing.

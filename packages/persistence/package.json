@@ -18,7 +18,7 @@
     "typecheck": "tsc -b",
     "db:migrate": "tsc -b && node --env-file-if-exists=../../.env scripts/migrate.mjs",
     "db:studio": "tsc -b && drizzle-kit studio --config=drizzle.config.mjs --host=127.0.0.1",
-    "test:db": "tsc -b && node --env-file-if-exists=../../.env --test test/database.integration.mjs"
+    "test:db": "tsc -b && node --env-file-if-exists=../../.env --test test/*.integration.mjs"
   },
   "dependencies": {
     "@intellidocqe/application": "0.0.0",

@@ -15,7 +15,8 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "test:unit": "tsc -b && node --test test/*.test.mjs"
   },
   "dependencies": {}
 }

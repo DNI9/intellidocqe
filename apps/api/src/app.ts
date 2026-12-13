@@ -1,3 +1,5 @@
+import type { RunService } from '@intellidocqe/application';
+import { createRunRouter } from './run-routes.js';
 import type { DocumentAcquisitionService } from '@intellidocqe/application';
 import { DocumentError } from '@intellidocqe/application';
 import type { ApiConfig } from '@intellidocqe/config';
@@ -39,6 +41,7 @@ export function createApp(
   config: ApiConfig,
   logger: Logger,
   documents?: DocumentAcquisitionService,
+  runs?: RunService,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -136,6 +139,13 @@ export function createApp(
         activeDownloads -= 1;
       }
     });
+  }
+  if (
+    runs &&
+    config.NODE_ENV !== 'production' &&
+    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
+  ) {
+    app.use('/api/v1/comparison-runs', createRunRouter(runs));
   }
   app.use((_req, res) => {
     res

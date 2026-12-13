@@ -110,3 +110,13 @@ export function createDocumentAcquisitionService(source: DocumentSource) {
 export type DocumentAcquisitionService = ReturnType<
   typeof createDocumentAcquisitionService
 >;
+
+export {
+  createRunService,
+  RunError,
+  type RunStore,
+  type StoredRun,
+  type RunPage,
+  type SubmitRun,
+  type RunService,
+} from './run-service.js';

@@ -52,6 +52,9 @@ export const comparisonRuns = appSchema.table('comparison_runs', {
     .notNull()
     .references(() => baselineVersions.id),
   sourceReference: text('source_reference').notNull(),
+  sourceType: text('source_type').notNull().default('local'),
+  idempotencyKey: text('idempotency_key'),
+  requestHash: text('request_hash'),
   settings: jsonb('settings').$type<JsonObject>().notNull(),
   status: text('status').$type<RunStatus>().notNull().default('queued'),
   verdict: text('verdict').$type<RunVerdict>(),
