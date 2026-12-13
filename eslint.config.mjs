@@ -98,4 +98,14 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    files: ['packages/persistence/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        process: 'readonly',
+        URL: 'readonly',
+        console: 'readonly',
+      },
+    },
+  },
 );

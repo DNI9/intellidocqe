@@ -18,7 +18,7 @@ One backend repository, two runtimes. API and worker compose shared packages; pa
 | `packages/config`            | Validated runtime configuration              |
 | `packages/observability`     | Logging and telemetry helpers                |
 
-Only configuration, logging and runtime bootstrap are implemented. Other packages intentionally export empty modules.
+Configuration, logging, runtime bootstrap, and the persistence foundation are implemented. The API and worker do not yet use persistence.
 
 ## Development rules
 

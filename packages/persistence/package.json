@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Future Drizzle schemas, migrations and repositories.",
+  "description": "Drizzle schemas, migrations, and PostgreSQL repository adapters.",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -15,7 +15,18 @@
   ],
   "scripts": {
     "build": "tsc -b",
-    "typecheck": "tsc -b"
+    "typecheck": "tsc -b",
+    "db:migrate": "tsc -b && node --env-file-if-exists=../../.env scripts/migrate.mjs",
+    "db:studio": "tsc -b && drizzle-kit studio --config=drizzle.config.mjs --host=127.0.0.1",
+    "test:db": "tsc -b && node --env-file-if-exists=../../.env --test test/database.integration.mjs"
   },
-  "dependencies": {}
+  "dependencies": {
+    "@intellidocqe/application": "0.0.0",
+    "drizzle-orm": "0.45.2",
+    "pg": "8.16.3"
+  },
+  "devDependencies": {
+    "@types/pg": "8.15.5",
+    "drizzle-kit": "0.31.10"
+  }
 }

@@ -8,7 +8,7 @@ services:
       - '127.0.0.1:3000:3000'
     environment:
       NODE_ENV: production
-      PORT: 3000
+      PORT: '3000'
       LOG_LEVEL: info
     read_only: true
     tmpfs:
@@ -16,15 +16,14 @@ services:
     stop_grace_period: 15s
     healthcheck:
       test:
-        [
-          'CMD',
-          'node',
-          '-e',
-          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
       interval: 10s
       timeout: 3s
       retries: 3
+
   worker:
     build:
       context: .
@@ -37,3 +36,39 @@ services:
     tmpfs:
       - /tmp
     stop_grace_period: 15s
+
+  db:
+    image: postgres:17
+    profiles: ['local-db']
+    environment:
+      POSTGRES_USER: intellidocqe
+      POSTGRES_PASSWORD: '${POSTGRES_PASSWORD:-local_dev_only}'
+      POSTGRES_DB: intellidocqe_dev
+    ports:
+      - '127.0.0.1:5433:5432'
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  pgadmin:
+    image: dpage/pgadmin4:latest
+    profiles: ['local-db']
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGADMIN_DEFAULT_EMAIL: '${PGADMIN_DEFAULT_EMAIL:-admin@example.com}'
+      PGADMIN_DEFAULT_PASSWORD: '${PGADMIN_DEFAULT_PASSWORD:-local_admin_only}'
+      PGADMIN_DISABLE_POSTFIX: '1'
+    ports:
+      - '127.0.0.1:5050:80'
+    volumes:
+      - pgadmin_data:/var/lib/pgadmin
+
+volumes:
+  postgres_data:
+  pgadmin_data:

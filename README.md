@@ -1,6 +1,6 @@
 # IntelliDocQE backend
 
-This repository currently provides the IntelliDocQE backend foundation only. Product features are intentionally not implemented.
+This repository provides the IntelliDocQE backend and database foundations. The API and worker do not yet use the database.
 
 ## Start
 
@@ -19,6 +19,7 @@ Run separately with `npm run dev:api` or `npm run dev:worker`. The API exposes `
 - `apps/worker`: independent processing runtime.
 - `packages/`: shared contracts, business layers and infrastructure boundaries.
 - `docs/architecture.md`: package responsibilities and development rules.
+- `docs/database.md`: local PostgreSQL setup, Drizzle migrations, and repository tests.
 
 ## Configuration
 
