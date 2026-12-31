@@ -60,16 +60,9 @@ describe('HTTP foundation', () => {
     server = undefined;
 
     const okUrl = await listen(
-      createApp(
-        loadApiConfig({}),
-        createLogger('test', 'silent'),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { database: async () => true, storage: async () => true },
-      ),
+      createApp(loadApiConfig({}), createLogger('test', 'silent'), {
+        readiness: { database: async () => true, storage: async () => true },
+      }),
     );
     const r1 = await fetch(`${okUrl}/ready`);
     expect(r1.status).toBe(200);
@@ -84,21 +77,14 @@ describe('HTTP foundation', () => {
     server = undefined;
 
     const failUrl = await listen(
-      createApp(
-        loadApiConfig({}),
-        createLogger('test', 'silent'),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        {
+      createApp(loadApiConfig({}), createLogger('test', 'silent'), {
+        readiness: {
           database: async () => {
             throw new Error('db down');
           },
           storage: async () => true,
         },
-      ),
+      }),
     );
     const r2 = await fetch(`${failUrl}/ready`);
     expect(r2.status).toBe(503);
@@ -115,16 +101,9 @@ describe('HTTP foundation', () => {
     server = undefined;
 
     const storageFailUrl = await listen(
-      createApp(
-        loadApiConfig({}),
-        createLogger('test', 'silent'),
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        { database: async () => true, storage: async () => false },
-      ),
+      createApp(loadApiConfig({}), createLogger('test', 'silent'), {
+        readiness: { database: async () => true, storage: async () => false },
+      }),
     );
     const r3 = await fetch(`${storageFailUrl}/ready`);
     expect(r3.status).toBe(503);

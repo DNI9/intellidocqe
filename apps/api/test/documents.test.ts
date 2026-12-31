@@ -25,7 +25,7 @@ it('serves pending and ready PDFs, errors, and disables routes by default', asyn
     createLocalFolderSource(folder, 1024),
   );
   const server = createServer(
-    createApp(config, createLogger('test', 'silent'), service),
+    createApp(config, createLogger('test', 'silent'), { documents: service }),
   );
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   cleanups.push(async () => {

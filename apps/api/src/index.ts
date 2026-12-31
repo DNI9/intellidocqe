@@ -13,7 +13,11 @@ import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { createDocumentAcquisitionService } from '@intellidocqe/application';
 import { createLocalFolderSource } from '@intellidocqe/source-connectors';
-import { loadApiConfig, loadEnvironment } from '@intellidocqe/config';
+import {
+  isLoopbackHost,
+  loadApiConfig,
+  loadEnvironment,
+} from '@intellidocqe/config';
 import { createLogger } from '@intellidocqe/observability';
 import { createServer } from 'node:http';
 import { createApp, type ReadinessChecks } from './app.js';
@@ -31,9 +35,7 @@ const documents = config.LOCAL_DOCUMENT_API_ENABLED
       ),
     )
   : undefined;
-const local =
-  config.NODE_ENV !== 'production' &&
-  ['127.0.0.1', '::1', 'localhost'].includes(config.HOST);
+const local = config.NODE_ENV !== 'production' && isLoopbackHost(config.HOST);
 const db =
   local && config.DATABASE_URL ? openDatabase(config.DATABASE_URL) : undefined;
 const runs = db
@@ -67,17 +69,15 @@ if (artifactStorageDir) {
   };
 }
 const server = createServer(
-  createApp(
-    config,
-    logger,
+  createApp(config, logger, {
     documents,
     runs,
-    mvpStore,
-    artifactStorage,
-    reportingStore,
+    mvp: mvpStore,
+    storage: artifactStorage,
+    reports: reportingStore,
     readiness,
-    baselineStore,
-  ),
+    baselines: baselineStore,
+  }),
 );
 
 server.requestTimeout = 30000;

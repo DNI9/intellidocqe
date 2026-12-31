@@ -43,4 +43,4 @@ Future numbers are reservations, not files to create now. Recheck the actual mig
 - [x] `npm run format:check`.
 - [x] `npm run db:migrate --workspace=@intellidocqe/persistence` twice against disposable PostgreSQL 17.
 - [x] `npm run test:db --workspace=@intellidocqe/persistence` against disposable PostgreSQL 17.
-- [x] Upgrade verification from `0000`/`0001` with seeded legacy comparison runs through `0002`–`0006`; `0007`–`0009` applied twice cleanly (`20` tables in `intellidocqe`).
+- [x] Upgrade verification from `0000`/`0001` with seeded legacy comparison runs through `0002`–`0006`; `0007`–`0010` applied twice cleanly (`20` tables in `intellidocqe`).

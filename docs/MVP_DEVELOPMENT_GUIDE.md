@@ -149,19 +149,19 @@ External automation scenario (e.g., Cucumber) with test data → Project/LOB/Tra
 
 ## Phase tracker
 
-| Phase | Deliverable                            | Status                                                                  | Commit/PR        |
-| ----- | -------------------------------------- | ----------------------------------------------------------------------- | ---------------- |
-| 0     | Baseline and ERD                       | Complete (local-dev); prod retention/security decisions open (Phase 9+) |                  |
-| 1     | Hierarchy/catalog                      | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`        |
-| 2     | Execution history/data                 | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`        |
-| 3     | Document/comparison links              | Complete (local-dev scope; `baseline_assignments` deferred per D08)     | `23e8c28`        |
-| 4     | Artifact storage                       | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`        |
-| 5     | Worker orchestration                   | Complete (PostgreSQL leases, fencing, recovery, document sync)          | `a9eca12`        |
-| 6     | PDF comparison                         | Complete (`pdfjs-dist` comparator, findings, JSON report artifacts)     | `a9eca12`        |
-| 7     | External ingestion contracts (backend) | Complete (local-dev scope; shared `v1` schemas, docs, non-blocking)     | Phase 7–8 commit |
-| 8     | Reporting APIs                         | Complete (local-dev scope; `0009` indexes, `/api/v1/reports` APIs)      | Phase 7–8 commit |
-| 9     | Frontend/security                      | Not started                                                             |                  |
-| 10    | MVP validation                         | Not started                                                             |                  |
+| Phase | Deliverable                            | Status                                                                  | Commit/PR                       |
+| ----- | -------------------------------------- | ----------------------------------------------------------------------- | ------------------------------- |
+| 0     | Baseline and ERD                       | Complete (local-dev); prod retention/security decisions open (Phase 9+) |                                 |
+| 1     | Hierarchy/catalog                      | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`                       |
+| 2     | Execution history/data                 | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`                       |
+| 3     | Document/comparison links              | Complete (local-dev scope; `baseline_assignments` deferred per D08)     | `23e8c28`                       |
+| 4     | Artifact storage                       | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`                       |
+| 5     | Worker orchestration                   | Complete (PostgreSQL leases, fencing, recovery, document sync)          | `a9eca12`                       |
+| 6     | PDF comparison                         | Complete (`pdfjs-dist` comparator, findings, JSON report artifacts)     | `a9eca12`                       |
+| 7     | External ingestion contracts (backend) | Complete (local-dev scope; shared `v1` schemas, docs, non-blocking)     | `04b922b`                       |
+| 8     | Reporting APIs                         | Complete (local-dev scope; `0009` indexes, `/api/v1/reports` APIs)      | `04b922b`                       |
+| 9     | Frontend/security                      | Not started                                                             |                                 |
+| 10    | MVP validation                         | In progress (backend E2E, baseline API & CI done; Phase 9/Windows open) | `50c592e`, `ee65680`, `aa9dd12` |
 
 ## Agent handoff template
 

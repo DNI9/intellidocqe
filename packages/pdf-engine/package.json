@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Future PDF engine abstraction and worker-only implementations.",
+  "description": "Worker-only deterministic PDF text comparator (pdfjs-dist).",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

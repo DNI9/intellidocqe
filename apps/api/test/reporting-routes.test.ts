@@ -94,15 +94,11 @@ async function start(
     HOST: options.host ?? '127.0.0.1',
   });
   const server = createServer(
-    createApp(
-      config,
-      createLogger('test', 'silent'),
-      undefined,
-      undefined,
-      options.mvp,
-      options.storage,
+    createApp(config, createLogger('test', 'silent'), {
+      mvp: options.mvp,
+      storage: options.storage,
       reports,
-    ),
+    }),
   );
   servers.push(server);
   server.listen(0, '127.0.0.1');

@@ -1,6 +1,6 @@
 # IntelliDocQE backend
 
-This repository provides the IntelliDocQE backend and database foundations. The API and worker do not yet use the database.
+This repository provides the IntelliDocQE backend (Express API, PostgreSQL-leased worker, Drizzle/SQL-first PostgreSQL 17 persistence, immutable local artifact storage, deterministic PDF comparator, and v1 HTTP APIs). All functional APIs are gated to non-production loopback mode until centralized authentication is added (Phase 9).
 
 ## Start
 
@@ -11,7 +11,7 @@ npm ci
 npm run dev
 ```
 
-Run separately with `npm run dev:api` or `npm run dev:worker`. The API exposes `GET /health`; the worker stays idle until processing is implemented. App changes reload automatically. Restart development after changing shared packages.
+Run separately with `npm run dev:api` or `npm run dev:worker`. The API exposes `GET /health` (liveness) and `GET /ready` (database/storage readiness); the worker runs in active mode when `DATABASE_URL`, `LOCAL_DOCUMENT_DIR`, and `ARTIFACT_STORAGE_DIR` are all set, and idle otherwise. App changes reload automatically. Restart development after changing shared packages.
 
 ## Repository
 

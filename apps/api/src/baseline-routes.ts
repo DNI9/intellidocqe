@@ -35,17 +35,17 @@ function serializeBaseline(summary: BaselineSummary) {
   };
 }
 
-const rawPdfBody = raw({
-  type: ['application/pdf'],
-  limit: '20mb',
-});
-
 export function createBaselineRouter(
   baselines: BaselineStore,
   storage?: ArtifactStoragePort,
   mvp?: MvpStore,
+  maxUploadMb = 20,
 ) {
   const router = Router();
+  const rawPdfBody = raw({
+    type: ['application/pdf'],
+    limit: `${maxUploadMb}mb`,
+  });
 
   router.post('/', async (req, res) => {
     const parsed = createBaselineSchema.safeParse(req.body);

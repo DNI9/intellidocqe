@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Future artifact storage ports and adapters.",
+  "description": "Content-addressed immutable local artifact storage adapter.",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

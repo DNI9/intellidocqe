@@ -65,7 +65,7 @@ afterEach(async () => {
 async function start(host = '127.0.0.1', environment = 'test') {
   const config = loadApiConfig({ NODE_ENV: environment, HOST: host });
   const server = createServer(
-    createApp(config, createLogger('test', 'silent'), undefined, service),
+    createApp(config, createLogger('test', 'silent'), { runs: service }),
   );
   servers.push(server);
   server.listen(0, '127.0.0.1');

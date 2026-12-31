@@ -1,7 +1,6 @@
 # Database foundation
 
-The database layer targets PostgreSQL 17 and one client per deployment. It does
-not change API startup, routes, worker execution, queues, or Compose services.
+The database layer targets PostgreSQL 17 and one client per deployment. Migrations `0000`–`0010` are used by both the Express API and the PostgreSQL-leased worker when configured with `DATABASE_URL`.
 
 ## Local setup
 

@@ -57,22 +57,22 @@ function parseOwner(ownerType: string, ownerId: string): EvidenceOwner | null {
   return null;
 }
 
-const rawEvidenceBody = raw({
-  type: [
-    'application/pdf',
-    'application/json',
-    'image/png',
-    'text/plain',
-    'application/octet-stream',
-  ],
-  limit: '20mb',
-});
-
 export function createMvpRouter(
   store: MvpStore,
   storage?: ArtifactStoragePort,
+  maxUploadMb = 20,
 ) {
   const router = Router();
+  const rawEvidenceBody = raw({
+    type: [
+      'application/pdf',
+      'application/json',
+      'image/png',
+      'text/plain',
+      'application/octet-stream',
+    ],
+    limit: `${maxUploadMb}mb`,
+  });
 
   if (storage) {
     const artifactStorage = storage;

@@ -6,7 +6,7 @@ import type {
   RunService,
 } from '@intellidocqe/application';
 import { DocumentError } from '@intellidocqe/application';
-import type { ApiConfig } from '@intellidocqe/config';
+import { isLoopbackHost, type ApiConfig } from '@intellidocqe/config';
 import type { Logger } from '@intellidocqe/observability';
 import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
@@ -51,17 +51,22 @@ export interface ReadinessChecks {
   storage?: () => Promise<boolean>;
 }
 
+export interface AppDependencies {
+  documents?: DocumentAcquisitionService | undefined;
+  runs?: RunService | undefined;
+  mvp?: MvpStore | undefined;
+  storage?: ArtifactStoragePort | undefined;
+  reports?: ReportingStore | undefined;
+  readiness?: ReadinessChecks | undefined;
+  baselines?: BaselineStore | undefined;
+}
+
 export function createApp(
   config: ApiConfig,
   logger: Logger,
-  documents?: DocumentAcquisitionService,
-  runs?: RunService,
-  mvp?: MvpStore,
-  storage?: ArtifactStoragePort,
-  reports?: ReportingStore,
-  readiness?: ReadinessChecks,
-  baselines?: BaselineStore,
+  deps: AppDependencies = {},
 ) {
+  const { documents, runs, mvp, storage, reports, readiness, baselines } = deps;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -75,16 +80,22 @@ export function createApp(
     const log = logger.child({ requestId });
     res.locals['logger'] = log;
     const start = performance.now();
-    res.on('finish', () =>
+    res.on('finish', () => {
+      const routePath: unknown = req.route?.path;
+      const route =
+        typeof routePath === 'string'
+          ? `${req.baseUrl}${routePath}`
+          : undefined;
       log.info(
         {
           method: req.method,
+          ...(route ? { route } : {}),
           status: res.statusCode,
           durationMs: performance.now() - start,
         },
         'request completed',
-      ),
-    );
+      );
+    });
     next();
   });
 
@@ -202,33 +213,36 @@ export function createApp(
       }
     });
   }
-  if (
-    runs &&
-    config.NODE_ENV !== 'production' &&
-    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
-  ) {
+  if (runs && config.NODE_ENV !== 'production' && isLoopbackHost(config.HOST)) {
     app.use('/api/v1/comparison-runs', createRunRouter(runs));
   }
-  if (
-    mvp &&
-    config.NODE_ENV !== 'production' &&
-    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
-  ) {
-    app.use('/api/v1/mvp', createMvpRouter(mvp, storage));
+  if (mvp && config.NODE_ENV !== 'production' && isLoopbackHost(config.HOST)) {
+    app.use(
+      '/api/v1/mvp',
+      createMvpRouter(mvp, storage, config.MAX_DOCUMENT_SIZE_MB),
+    );
   }
   if (
     reports &&
     config.NODE_ENV !== 'production' &&
-    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
+    isLoopbackHost(config.HOST)
   ) {
     app.use('/api/v1/reports', createReportingRouter(reports, mvp, storage));
   }
   if (
     baselines &&
     config.NODE_ENV !== 'production' &&
-    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
+    isLoopbackHost(config.HOST)
   ) {
-    app.use('/api/v1/baselines', createBaselineRouter(baselines, storage, mvp));
+    app.use(
+      '/api/v1/baselines',
+      createBaselineRouter(
+        baselines,
+        storage,
+        mvp,
+        config.MAX_DOCUMENT_SIZE_MB,
+      ),
+    );
   }
   app.use((_req, res) => {
     res

@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Future source ports and adapters.",
+  "description": "Document source ports and local-folder adapter.",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",

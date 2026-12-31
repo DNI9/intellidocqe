@@ -97,13 +97,17 @@ export function loadEnvironment(): void {
   if (existsSync(path)) process.loadEnvFile(path);
 }
 
+export function isLoopbackHost(host: string): boolean {
+  return ['127.0.0.1', '::1', 'localhost'].includes(host);
+}
+
 export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
   const config = api.parse(env);
   if (config.LOCAL_DOCUMENT_API_ENABLED) {
     if (config.NODE_ENV === 'production') {
       throw new Error('Local document API cannot be enabled in production');
     }
-    if (!['127.0.0.1', '::1', 'localhost'].includes(config.HOST)) {
+    if (!isLoopbackHost(config.HOST)) {
       throw new Error('Local document API requires a loopback HOST');
     }
   }
@@ -113,7 +117,7 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
         'Local artifact storage cannot be enabled in production without authenticated storage',
       );
     }
-    if (!['127.0.0.1', '::1', 'localhost'].includes(config.HOST)) {
+    if (!isLoopbackHost(config.HOST)) {
       throw new Error('Local artifact storage requires a loopback HOST');
     }
   }

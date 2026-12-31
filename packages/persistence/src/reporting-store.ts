@@ -20,6 +20,7 @@ import type {
 } from '@intellidocqe/application';
 import { sql, type SQL } from 'drizzle-orm';
 import type { Database } from './database.js';
+import { encodeCursor } from './sql-helpers.js';
 
 function emptyAutomation(): AutomationCounts {
   return {
@@ -76,12 +77,6 @@ function addComparison(target: ComparisonCounts, src: ComparisonCounts): void {
   target.mismatch += src.mismatch;
 }
 
-function encodeCursor(time: Date, id: string): string {
-  return Buffer.from(JSON.stringify([time.toISOString(), id])).toString(
-    'base64url',
-  );
-}
-
 function mapEvidenceRow(raw: Record<string, unknown>): EvidenceMetadata {
   const id = String(raw['id']);
   return {
@@ -112,29 +107,9 @@ export function createReportingStore(db: Database): ReportingStore {
       const nodeArchivedClause = includeArchived
         ? sql``
         : sql`AND n.archived_at IS NULL`;
-      const nodesRes = await db.execute(sql`
-        SELECT
-          n.id, n.parent_id, n.node_key, n.name, n.archived_at,
-          t.type_key, t.label AS type_label, t.depth
-        FROM intellidocqe.project_nodes n
-        JOIN intellidocqe.project_node_types t ON t.id = n.node_type_id
-        WHERE n.project_id = ${projectId} ${nodeArchivedClause}
-        ORDER BY t.depth ASC, n.node_key ASC, n.id ASC
-      `);
-
       const tcArchivedClause = includeArchived
         ? sql``
         : sql`AND tc.archived_at IS NULL`;
-      const tcRes = await db.execute(sql`
-        SELECT tc.node_id, COUNT(*)::int AS cnt
-        FROM intellidocqe.test_cases tc
-        WHERE tc.project_id = ${projectId} ${tcArchivedClause}
-        GROUP BY tc.node_id
-      `);
-      const tcByNode = new Map<string, number>();
-      for (const row of tcRes.rows) {
-        tcByNode.set(String(row['node_id']), Number(row['cnt']));
-      }
 
       const attemptClauses: SQL[] = [sql`sr.project_id = ${projectId}`];
       if (filter.environment) {
@@ -148,22 +123,65 @@ export function createReportingStore(db: Database): ReportingStore {
       }
       const attemptWhere = sql.join(attemptClauses, sql` AND `);
 
-      const autoRes = await db.execute(sql`
-        SELECT
-          tc.node_id,
-          COUNT(*)::int AS total_attempts,
-          COUNT(*) FILTER (WHERE a.status = 'running')::int AS running,
-          COUNT(*) FILTER (WHERE a.status = 'passed')::int AS passed,
-          COUNT(*) FILTER (WHERE a.status = 'failed')::int AS failed,
-          COUNT(*) FILTER (WHERE a.status = 'blocked')::int AS blocked,
-          COUNT(*) FILTER (WHERE a.status = 'skipped')::int AS skipped
-        FROM intellidocqe.scenario_attempts a
-        JOIN intellidocqe.scenario_runs sr ON sr.id = a.scenario_run_id
-        JOIN intellidocqe.execution_batches b ON b.id = sr.batch_id
-        JOIN intellidocqe.test_cases tc ON tc.id = sr.test_case_id
-        WHERE ${attemptWhere}
-        GROUP BY tc.node_id
-      `);
+      const [nodesRes, tcRes, autoRes, cmpRes] = await Promise.all([
+        db.execute(sql`
+          SELECT
+            n.id, n.parent_id, n.node_key, n.name, n.archived_at,
+            t.type_key, t.label AS type_label, t.depth
+          FROM intellidocqe.project_nodes n
+          JOIN intellidocqe.project_node_types t ON t.id = n.node_type_id
+          WHERE n.project_id = ${projectId} ${nodeArchivedClause}
+          ORDER BY t.depth ASC, n.node_key ASC, n.id ASC
+        `),
+        db.execute(sql`
+          SELECT tc.node_id, COUNT(*)::int AS cnt
+          FROM intellidocqe.test_cases tc
+          WHERE tc.project_id = ${projectId} ${tcArchivedClause}
+          GROUP BY tc.node_id
+        `),
+        db.execute(sql`
+          SELECT
+            tc.node_id,
+            COUNT(*)::int AS total_attempts,
+            COUNT(*) FILTER (WHERE a.status = 'running')::int AS running,
+            COUNT(*) FILTER (WHERE a.status = 'passed')::int AS passed,
+            COUNT(*) FILTER (WHERE a.status = 'failed')::int AS failed,
+            COUNT(*) FILTER (WHERE a.status = 'blocked')::int AS blocked,
+            COUNT(*) FILTER (WHERE a.status = 'skipped')::int AS skipped
+          FROM intellidocqe.scenario_attempts a
+          JOIN intellidocqe.scenario_runs sr ON sr.id = a.scenario_run_id
+          JOIN intellidocqe.execution_batches b ON b.id = sr.batch_id
+          JOIN intellidocqe.test_cases tc ON tc.id = sr.test_case_id
+          WHERE ${attemptWhere}
+          GROUP BY tc.node_id
+        `),
+        db.execute(sql`
+          SELECT
+            tc.node_id,
+            COUNT(*)::int AS total_comparisons,
+            COUNT(*) FILTER (WHERE cr.status = 'queued')::int AS queued,
+            COUNT(*) FILTER (WHERE cr.status = 'waiting')::int AS waiting,
+            COUNT(*) FILTER (WHERE cr.status = 'running')::int AS running,
+            COUNT(*) FILTER (WHERE cr.status = 'completed')::int AS completed,
+            COUNT(*) FILTER (WHERE cr.status = 'failed')::int AS failed,
+            COUNT(*) FILTER (WHERE cr.status = 'timed_out')::int AS timed_out,
+            COUNT(*) FILTER (WHERE cr.status = 'completed' AND cr.verdict = 'match')::int AS match,
+            COUNT(*) FILTER (WHERE cr.status = 'completed' AND cr.verdict = 'mismatch')::int AS mismatch
+          FROM intellidocqe.comparison_runs cr
+          JOIN intellidocqe.scenario_attempts a ON a.id = cr.scenario_attempt_id
+          JOIN intellidocqe.scenario_runs sr ON sr.id = a.scenario_run_id
+          JOIN intellidocqe.execution_batches b ON b.id = sr.batch_id
+          JOIN intellidocqe.test_cases tc ON tc.id = sr.test_case_id
+          WHERE ${attemptWhere}
+          GROUP BY tc.node_id
+        `),
+      ]);
+
+      const tcByNode = new Map<string, number>();
+      for (const row of tcRes.rows) {
+        tcByNode.set(String(row['node_id']), Number(row['cnt']));
+      }
+
       const autoByNode = new Map<string, AutomationCounts>();
       for (const row of autoRes.rows) {
         autoByNode.set(String(row['node_id']), {
@@ -175,27 +193,6 @@ export function createReportingStore(db: Database): ReportingStore {
           skipped: Number(row['skipped']),
         });
       }
-
-      const cmpRes = await db.execute(sql`
-        SELECT
-          tc.node_id,
-          COUNT(*)::int AS total_comparisons,
-          COUNT(*) FILTER (WHERE cr.status = 'queued')::int AS queued,
-          COUNT(*) FILTER (WHERE cr.status = 'waiting')::int AS waiting,
-          COUNT(*) FILTER (WHERE cr.status = 'running')::int AS running,
-          COUNT(*) FILTER (WHERE cr.status = 'completed')::int AS completed,
-          COUNT(*) FILTER (WHERE cr.status = 'failed')::int AS failed,
-          COUNT(*) FILTER (WHERE cr.status = 'timed_out')::int AS timed_out,
-          COUNT(*) FILTER (WHERE cr.status = 'completed' AND cr.verdict = 'match')::int AS match,
-          COUNT(*) FILTER (WHERE cr.status = 'completed' AND cr.verdict = 'mismatch')::int AS mismatch
-        FROM intellidocqe.comparison_runs cr
-        JOIN intellidocqe.scenario_attempts a ON a.id = cr.scenario_attempt_id
-        JOIN intellidocqe.scenario_runs sr ON sr.id = a.scenario_run_id
-        JOIN intellidocqe.execution_batches b ON b.id = sr.batch_id
-        JOIN intellidocqe.test_cases tc ON tc.id = sr.test_case_id
-        WHERE ${attemptWhere}
-        GROUP BY tc.node_id
-      `);
       const cmpByNode = new Map<string, ComparisonCounts>();
       for (const row of cmpRes.rows) {
         cmpByNode.set(String(row['node_id']), {

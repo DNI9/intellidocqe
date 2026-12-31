@@ -119,17 +119,10 @@ async function start(
     HOST: options.host ?? '127.0.0.1',
   });
   const server = createServer(
-    createApp(
-      config,
-      createLogger('test', 'silent'),
-      undefined,
-      undefined,
-      undefined,
-      options.storage,
-      undefined,
-      undefined,
-      store,
-    ),
+    createApp(config, createLogger('test', 'silent'), {
+      storage: options.storage,
+      baselines: store,
+    }),
   );
   servers.push(server);
   server.listen(0, '127.0.0.1');
