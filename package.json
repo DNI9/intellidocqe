@@ -15,7 +15,7 @@
   "scripts": {
     "dev": "npm run build && concurrently --kill-others \"npm run dev --workspace=@intellidocqe/api\" \"npm run dev --workspace=@intellidocqe/worker\"",
     "dev:api": "npm run build --workspace=@intellidocqe/config && npm run build --workspace=@intellidocqe/observability && npm run build --workspace=@intellidocqe/application && npm run build --workspace=@intellidocqe/persistence && npm run dev --workspace=@intellidocqe/api",
-    "dev:worker": "npm run build --workspace=@intellidocqe/config && npm run build --workspace=@intellidocqe/observability && npm run dev --workspace=@intellidocqe/worker",
+    "dev:worker": "npm run build --workspace=@intellidocqe/application && npm run build --workspace=@intellidocqe/config && npm run build --workspace=@intellidocqe/observability && npm run build --workspace=@intellidocqe/persistence && npm run build --workspace=@intellidocqe/source-connectors && npm run build --workspace=@intellidocqe/artifact-storage && npm run build --workspace=@intellidocqe/pdf-engine && npm run build --workspace=@intellidocqe/jobs && npm run dev --workspace=@intellidocqe/worker",
     "build": "tsc -b",
     "typecheck": "tsc -b && tsc -p tsconfig.tests.json --noEmit",
     "lint": "eslint .",

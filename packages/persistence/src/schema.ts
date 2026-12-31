@@ -73,7 +73,13 @@ export const comparisonRuns = appSchema.table('comparison_runs', {
   reportArtifactId: uuid('report_artifact_id').references(() => artifacts.id),
   summary: jsonb('summary').$type<JsonObject>(),
   failureCode: text('failure_code'),
+  leaseOwner: text('lease_owner'),
+  leaseToken: uuid('lease_token'),
+  leaseExpiresAt: date('lease_expires_at'),
+  attemptCount: integer('attempt_count').notNull().default(0),
+  lastErrorCode: text('last_error_code'),
   createdAt: date('created_at').notNull().default(statementTime),
+  updatedAt: date('updated_at').notNull().default(statementTime),
   finishedAt: date('finished_at'),
 });
 
@@ -262,4 +268,17 @@ export const evidenceLinks = appSchema.table('evidence_links', {
   ),
   kind: text('kind').notNull(),
   createdAt: date('created_at').notNull().default(statementTime),
+});
+
+export const comparisonFindings = appSchema.table('comparison_findings', {
+  id: uuid('id').primaryKey(),
+  comparisonRunId: uuid('comparison_run_id')
+    .notNull()
+    .references(() => comparisonRuns.id),
+  sequenceNo: integer('sequence_no').notNull(),
+  pageNo: integer('page_no'),
+  category: text('category').notNull(),
+  severity: text('severity').notNull(),
+  summary: text('summary').notNull(),
+  details: jsonb('details').$type<JsonObject>(),
 });

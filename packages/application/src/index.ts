@@ -135,3 +135,16 @@ export type {
   ProjectTreeNodeType,
   ResolvedTag,
 } from './catalog-service.js';
+
+export {
+  PdfComparisonError,
+  type ClaimedComparisonRun,
+  type ComparisonFinding,
+  type ComparisonJobStore,
+  type ComparisonResult,
+  type ComparisonSettings,
+  type FindingSeverity,
+  type MarkWaitingResult,
+  type PdfComparatorPort,
+  type TransitionOutcome,
+} from './comparison-jobs.js';

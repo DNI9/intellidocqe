@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Minimal worker runtime.",
+  "description": "Independent PDF retrieval and comparison worker runtime.",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -20,7 +20,13 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
+    "@intellidocqe/application": "0.0.0",
+    "@intellidocqe/artifact-storage": "0.0.0",
     "@intellidocqe/config": "0.0.0",
-    "@intellidocqe/observability": "0.0.0"
+    "@intellidocqe/jobs": "0.0.0",
+    "@intellidocqe/observability": "0.0.0",
+    "@intellidocqe/pdf-engine": "0.0.0",
+    "@intellidocqe/persistence": "0.0.0",
+    "@intellidocqe/source-connectors": "0.0.0"
   }
 }

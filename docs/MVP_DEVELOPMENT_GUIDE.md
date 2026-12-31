@@ -1,12 +1,12 @@
 # IntelliDocQE MVP Development Guide
 
-**Source:** repository state after Phase 1–4 completion. **Status:** Phases 1–4 complete (loopback-only local-dev scope); Phases 5–10 pending.
+**Source:** repository state after Phase 5–6 completion. **Status:** Phases 1–6 complete (loopback-only local-dev scope); Phases 7–10 pending.
 
 ## MVP objective
 
 Cucumber scenario with test data → Project/LOB/Transaction/Feature/Test Case → document request → local PDF retrieval → compare with approved golden PDF → persist verdict, logs, evidence and history → React dashboard.
 
-**Existing:** Node 22+ / TypeScript ESM workspaces (`.nvmrc` pinned to `26.13.1`, `engine-strict` removed), Express API, idle worker, PostgreSQL/Drizzle migrations `0000`–`0006`, catalog/history/document/evidence APIs, comparison-run API with optional Phase 3 links, local PDF connector, and hardened `LocalArtifactStorage`. Worker orchestration, PDF engine, Cucumber adapter, reporting, and auth/frontend remain pending. Preserve this work.
+**Existing:** Node 22+ / TypeScript ESM workspaces (`.nvmrc` pinned to `26.13.1`, `engine-strict` removed), Express API, active PostgreSQL-leased worker, migrations `0000`–`0008`, catalog/history/document/evidence APIs, comparison-run API with optional Phase 3 links, local PDF connector, hardened `LocalArtifactStorage`, and deterministic `pdfjs-dist` PDF comparator with immutable `comparison_findings`. Cucumber adapter, reporting APIs, and auth/frontend remain pending. Preserve this work.
 
 **MVP:** Single-client deployment, local PDF source, local immutable artifact storage, PostgreSQL worker, deterministic basic PDF comparison, Cucumber adapter, execution dashboard and authentication before network access. **Defer:** Direct SmartCOMM generation, cloud/SFTP connectors, OCR, advanced visual diff and multi-tenancy.
 
@@ -83,22 +83,22 @@ Cucumber scenario with test data → Project/LOB/Transaction/Feature/Test Case �
 
 **Depends:** 3–4. **Workspaces:** worker, jobs, persistence, application, source-connectors.
 
-- [ ] Add lease owner/token/expiry, retry metadata and due-work indexes; define allowed transitions.
-- [ ] Claim using short `FOR UPDATE SKIP LOCKED` transactions, fencing and lease recovery; no DB transaction during external I/O.
-- [ ] Poll local source with bounded retries/backoff, `next_poll_at` and absolute deadline.
-- [ ] Persist retrieved artifact and transition queued/waiting → `running`; do not mark completed before comparison.
-- [ ] Test two workers, stale lease, restart, late/missing/invalid PDF, storage failure and timeout.
-      **Done:** Queued run retrieves a published PDF and reaches `running` once with artifact reference. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Add lease owner/token/expiry, retry metadata and due-work indexes; define allowed transitions.
+- [x] Claim using short `FOR UPDATE SKIP LOCKED` transactions, fencing and lease recovery; no DB transaction during external I/O.
+- [x] Poll local source with bounded retries/backoff, `next_poll_at` and absolute deadline.
+- [x] Persist retrieved artifact and transition queued/waiting → `running`; do not mark completed before comparison.
+- [x] Test two workers, stale lease, restart, late/missing/invalid PDF, storage failure and timeout.
+      **Done:** Queued run retrieves a published PDF and reaches `running` once with artifact reference. **Commit/evidence:** `0007_worker_leases.sql`, `job-store.ts`, `packages/jobs`, `worker.test.ts`, `worker-and-findings.integration.mjs` **Blockers:** None
 
 ## Phase 6: PDF comparison and findings
 
 **Depends:** 5. **Workspaces:** pdf-engine, worker, persistence, artifact-storage.
 
-- [ ] Implement deterministic MVP comparison: PDF validation, page count and extracted text, with pinned whitespace option.
-- [ ] Add `comparison_findings` and versioned comparison settings; create JSON report artifact.
-- [ ] Persist `running → completed` with `match`/`mismatch`, summary and timestamps; processing errors use `failed`.
-- [ ] Test identical, changed text, missing pages, corrupt/encrypted PDF and repeatability.
-      **Done:** Matching and mismatching PDFs produce persisted verdicts and evidence. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Implement deterministic MVP comparison: PDF validation, page count and extracted text, with pinned whitespace option.
+- [x] Add `comparison_findings` and versioned comparison settings; create JSON report artifact.
+- [x] Persist `running → completed` with `match`/`mismatch`, summary and timestamps; processing errors use `failed`.
+- [x] Test identical, changed text, missing pages, corrupt/encrypted PDF and repeatability.
+      **Done:** Matching and mismatching PDFs produce persisted verdicts and evidence. **Commit/evidence:** `0008_comparison_findings.sql`, `packages/pdf-engine`, `comparator.test.ts`, `worker-and-findings.integration.mjs` **Blockers:** None
 
 ## Phase 7: Cucumber integration
 
@@ -150,8 +150,8 @@ Cucumber scenario with test data → Project/LOB/Transaction/Feature/Test Case �
 | 2     | Execution history/data    | Complete (local-dev scope; auth deferred to Phase 9)                |           |
 | 3     | Document/comparison links | Complete (local-dev scope; `baseline_assignments` deferred per D08) |           |
 | 4     | Artifact storage          | Complete (local-dev scope; auth deferred to Phase 9)                |           |
-| 5     | Worker orchestration      | Not started                                                         |           |
-| 6     | PDF comparison            | Not started                                                         |           |
+| 5     | Worker orchestration      | Complete (PostgreSQL leases, fencing, recovery, document sync)      |           |
+| 6     | PDF comparison            | Complete (`pdfjs-dist` comparator, findings, JSON report artifacts) |           |
 | 7     | Cucumber adapter          | Not started                                                         |           |
 | 8     | Reporting APIs            | Not started                                                         |           |
 | 9     | Frontend/security         | Not started                                                         |           |

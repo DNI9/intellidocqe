@@ -27,11 +27,14 @@ it('rejects non-origin CORS entries', () => {
   }
 });
 
-it('validates the shutdown deadline only for the API', () => {
+it('validates shutdown deadline and worker tuning defaults', () => {
   expect(() => loadApiConfig({ SHUTDOWN_TIMEOUT_MS: 'invalid' })).toThrow();
-  expect(
-    loadWorkerConfig({ SHUTDOWN_TIMEOUT_MS: 'invalid' }),
-  ).not.toHaveProperty('SHUTDOWN_TIMEOUT_MS');
+  expect(() => loadWorkerConfig({ SHUTDOWN_TIMEOUT_MS: 'invalid' })).toThrow();
+  const defaults = loadWorkerConfig({});
+  expect(defaults.WORKER_LEASE_SECONDS).toBe(60);
+  expect(defaults.WORKER_POLL_INTERVAL_MS).toBe(1000);
+  expect(defaults.WORKER_CONCURRENCY).toBe(1);
+  expect(defaults.DATABASE_URL).toBeUndefined();
 });
 
 it('restricts local artifact storage to non-production loopback mode', () => {

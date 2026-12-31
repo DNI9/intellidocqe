@@ -9,11 +9,13 @@
   },
   "include": ["src/**/*.ts"],
   "references": [
-    {
-      "path": "../../packages/config"
-    },
-    {
-      "path": "../../packages/observability"
-    }
+    { "path": "../../packages/application" },
+    { "path": "../../packages/artifact-storage" },
+    { "path": "../../packages/config" },
+    { "path": "../../packages/jobs" },
+    { "path": "../../packages/observability" },
+    { "path": "../../packages/pdf-engine" },
+    { "path": "../../packages/persistence" },
+    { "path": "../../packages/source-connectors" }
   ]
 }

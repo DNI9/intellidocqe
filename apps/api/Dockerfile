@@ -6,7 +6,7 @@ COPY packages/ ./packages/
 COPY apps/ ./apps/
 COPY tsconfig*.json ./
 RUN npm ci && npm run build
-RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --ignore-scripts --workspace=@intellidocqe/api --workspace=@intellidocqe/config --workspace=@intellidocqe/observability --workspace=@intellidocqe/application --workspace=@intellidocqe/source-connectors --workspace=@intellidocqe/persistence
+RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --ignore-scripts --workspace=@intellidocqe/api --workspace=@intellidocqe/config --workspace=@intellidocqe/observability --workspace=@intellidocqe/application --workspace=@intellidocqe/artifact-storage --workspace=@intellidocqe/source-connectors --workspace=@intellidocqe/persistence
 
 FROM node:26.13.1-bookworm-slim AS runtime
 ENV NODE_ENV=production
@@ -19,6 +19,8 @@ COPY --from=build --chown=node:node /app/packages/observability/package.json ./p
 COPY --from=build --chown=node:node /app/packages/observability/dist ./packages/observability/dist
 COPY --from=build --chown=node:node /app/packages/application/package.json ./packages/application/package.json
 COPY --from=build --chown=node:node /app/packages/application/dist ./packages/application/dist
+COPY --from=build --chown=node:node /app/packages/artifact-storage/package.json ./packages/artifact-storage/package.json
+COPY --from=build --chown=node:node /app/packages/artifact-storage/dist ./packages/artifact-storage/dist
 COPY --from=build --chown=node:node /app/packages/source-connectors/package.json ./packages/source-connectors/package.json
 COPY --from=build --chown=node:node /app/packages/source-connectors/dist ./packages/source-connectors/dist
 COPY --from=build --chown=node:node /app/packages/persistence/package.json ./packages/persistence/package.json

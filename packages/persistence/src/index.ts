@@ -11,3 +11,4 @@ export {
   type MvpResource,
   type MvpStore,
 } from './mvp-store.js';
+export { createComparisonJobStore } from './job-store.js';

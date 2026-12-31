@@ -52,8 +52,42 @@ const api = common.extend({
     ),
 });
 
+const worker = common.extend({
+  DATABASE_URL: z.string().optional(),
+  LOCAL_DOCUMENT_DIR: z.string().min(1).optional(),
+  ARTIFACT_STORAGE_DIR: z.string().min(1).optional(),
+  MAX_DOCUMENT_SIZE_MB: z.coerce.number().int().min(1).max(100).default(10),
+  SHUTDOWN_TIMEOUT_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(60000)
+    .default(10000),
+  WORKER_ID: z.string().min(1).max(128).optional(),
+  WORKER_POLL_INTERVAL_MS: z.coerce
+    .number()
+    .int()
+    .min(50)
+    .max(60000)
+    .default(1000),
+  WORKER_MAX_POLL_BACKOFF_MS: z.coerce
+    .number()
+    .int()
+    .min(100)
+    .max(300000)
+    .default(30000),
+  WORKER_LEASE_SECONDS: z.coerce.number().int().min(5).max(3600).default(60),
+  WORKER_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(1),
+  WORKER_MAX_CRASH_ATTEMPTS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(100)
+    .default(10),
+});
+
 export type ApiConfig = z.infer<typeof api>;
-export type WorkerConfig = z.infer<typeof common>;
+export type WorkerConfig = z.infer<typeof worker>;
 
 export function loadEnvironment(): void {
   const path = resolve(
@@ -89,5 +123,5 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
 export function loadWorkerConfig(
   env: NodeJS.ProcessEnv = process.env,
 ): WorkerConfig {
-  return common.parse(env);
+  return worker.parse(env);
 }
