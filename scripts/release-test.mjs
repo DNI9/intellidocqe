@@ -53,8 +53,79 @@ function buildPdf(text) {
   return Buffer.from(out, 'utf8');
 }
 
+function buildPdfLines(lines) {
+  const lineOps = lines
+    .map(
+      (line, i) => `1 0 0 1 72 ${720 - i * 16} Tm (${escapePdfText(line)}) Tj`,
+    )
+    .join('\n');
+  const ops = `BT /F1 12 Tf\n${lineOps}\nET\n`;
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [4 0 R] /Count 1 >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>',
+    `<< /Length ${Buffer.byteLength(ops, 'utf8')} >>\nstream\n${ops}endstream`,
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = [0];
+  objs.forEach((b, i) => {
+    offsets.push(Buffer.byteLength(out, 'utf8'));
+    out += `${i + 1} 0 obj\n${b}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(out, 'utf8');
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i += 1) {
+    out += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'utf8');
+}
+
+function buildTwoPagePdf(page1Text, page2Text) {
+  const ops1 = `BT /F1 12 Tf 72 720 Td (${escapePdfText(page1Text)}) Tj ET\n`;
+  const ops2 = `BT /F1 12 Tf 72 720 Td (${escapePdfText(page2Text)}) Tj ET\n`;
+  const objs = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>',
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>',
+    `<< /Length ${Buffer.byteLength(ops1, 'utf8')} >>\nstream\n${ops1}endstream`,
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>',
+    `<< /Length ${Buffer.byteLength(ops2, 'utf8')} >>\nstream\n${ops2}endstream`,
+  ];
+  let out = '%PDF-1.4\n';
+  const offsets = [0];
+  objs.forEach((b, i) => {
+    offsets.push(Buffer.byteLength(out, 'utf8'));
+    out += `${i + 1} 0 obj\n${b}\nendobj\n`;
+  });
+  const xref = Buffer.byteLength(out, 'utf8');
+  out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i += 1) {
+    out += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
+  }
+  out += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return Buffer.from(out, 'utf8');
+}
+
+const minimalPng = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex',
+);
+
 function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function assertDisjointIds(page1, page2, key = 'id') {
+  const seen = new Set(page1.map((item) => item[key]));
+  for (const item of page2) {
+    assert.ok(
+      !seen.has(item[key]),
+      `expected disjoint pagination pages on "${key}", found duplicate ${item[key]}`,
+    );
+  }
 }
 
 async function getFreePort() {
@@ -818,6 +889,809 @@ async function main() {
     assert.equal(summary.json.comparison.failed, 1);
     assert.equal(summary.json.comparison.timedOut, 1);
     assert.equal(summary.json.comparison.matchRate, 0.6667);
+
+    // 10b. Full HTTP lifecycle coverage for all remaining endpoints & scenarios (separate QA batch).
+    // (a) Local document polling routes: 202 PENDING -> 200 READY.
+    const docPollId = `rel_poll_${suffix}`;
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/documents/${docPollId}/status`)).json
+        .status,
+      'PENDING',
+    );
+    const pendingDocRes = await fetch(
+      `${apiBase}/api/v1/documents/${docPollId}/content`,
+    );
+    assert.equal(pendingDocRes.status, 202);
+    assert.ok(pendingDocRes.headers.get('retry-after'));
+    await publishAtomic(sourceDir, docPollId, goldenBytes);
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/documents/${docPollId}/status`)).json
+        .status,
+      'READY',
+    );
+    const readyDocRes = await fetch(
+      `${apiBase}/api/v1/documents/${docPollId}/content`,
+    );
+    assert.equal(readyDocRes.status, 200);
+    assert.equal(readyDocRes.headers.get('content-type'), 'application/pdf');
+    assert.equal(readyDocRes.headers.get('cache-control'), 'no-store');
+    assert.equal(readyDocRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      sha256(Buffer.from(await readyDocRes.arrayBuffer())),
+      sha256(goldenBytes),
+    );
+
+    // (b) Multi-level hierarchy (LOB -> Transaction -> Feature -> Test Case), tree, history, and archive.
+    const txType = await httpJson(`${apiBase}/api/v1/mvp/project_node_types`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        type_key: 'transaction',
+        label: 'Transaction',
+        depth: 2,
+      }),
+    });
+    assert.equal(txType.status, 201);
+    const featType = await httpJson(
+      `${apiBase}/api/v1/mvp/project_node_types`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          project_id: projectId,
+          type_key: 'feature',
+          label: 'Feature',
+          depth: 3,
+        }),
+      },
+    );
+    assert.equal(featType.status, 201);
+    const txNode = await httpJson(`${apiBase}/api/v1/mvp/project_nodes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        parent_id: lobNode.json.id,
+        node_type_id: txType.json.id,
+        node_key: 'new_business',
+        name: 'New Business',
+      }),
+    });
+    assert.equal(txNode.status, 201);
+    const featNode = await httpJson(`${apiBase}/api/v1/mvp/project_nodes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        parent_id: txNode.json.id,
+        node_type_id: featType.json.id,
+        node_key: 'policy_docs',
+        name: 'Policy Docs',
+      }),
+    });
+    assert.equal(featNode.status, 201);
+    const leafCase = await httpJson(`${apiBase}/api/v1/mvp/test_cases`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        node_id: featNode.json.id,
+        case_key: 'TC-REL-DEEP',
+        name: 'Multi-PDF Policy & Notice',
+      }),
+    });
+    assert.equal(leafCase.status, 201);
+    const archivedCase = await httpJson(`${apiBase}/api/v1/mvp/test_cases`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        node_id: featNode.json.id,
+        case_key: 'TC-REL-ARCH',
+        name: 'Archived Case',
+      }),
+    });
+    assert.equal(archivedCase.status, 201);
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/test_cases/${archivedCase.json.id}/archive`,
+          { method: 'POST' },
+        )
+      ).status,
+      200,
+    );
+    const archivedNode = await httpJson(`${apiBase}/api/v1/mvp/project_nodes`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        parent_id: lobNode.json.id,
+        node_type_id: txType.json.id,
+        node_key: 'retired_tx',
+        name: 'Retired',
+      }),
+    });
+    assert.equal(archivedNode.status, 201);
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/project_nodes/${archivedNode.json.id}/archive`,
+          { method: 'POST' },
+        )
+      ).status,
+      200,
+    );
+    const treeActive = await httpJson(
+      `${apiBase}/api/v1/mvp/projects/${projectId}/tree?includeArchived=false`,
+    );
+    assert.equal(treeActive.status, 200);
+    assert.equal(treeActive.json.nodes[0].children.length, 1);
+    const treeAll = await httpJson(
+      `${apiBase}/api/v1/mvp/projects/${projectId}/tree?includeArchived=true`,
+    );
+    assert.equal(treeAll.json.nodes[0].children.length, 2);
+
+    const tcList = await httpJson(
+      `${apiBase}/api/v1/mvp/test_cases?projectId=${projectId}`,
+    );
+    assert.equal(tcList.status, 200);
+    assert.ok(tcList.json.length >= 3);
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/mvp/test_cases/${leafCase.json.id}`))
+        .status,
+      200,
+    );
+    const mvpHist1 = await httpJson(
+      `${apiBase}/api/v1/mvp/history/test_cases?projectId=${projectId}&includeArchived=false&limit=1`,
+    );
+    assert.equal(mvpHist1.status, 200);
+    assert.equal(mvpHist1.json.items.length, 1);
+    assert.ok(mvpHist1.json.nextCursor);
+    const mvpHist2 = await httpJson(
+      `${apiBase}/api/v1/mvp/history/test_cases?projectId=${projectId}&includeArchived=false&limit=10&cursor=${encodeURIComponent(mvpHist1.json.nextCursor)}`,
+    );
+    assert.equal(mvpHist2.status, 200);
+    assert.equal(mvpHist2.json.items.length, 1);
+    assertDisjointIds(mvpHist1.json.items, mvpHist2.json.items);
+
+    // Throwaway project archive endpoint check.
+    const tmpProj = await httpJson(`${apiBase}/api/v1/mvp/projects`, {
+      method: 'POST',
+      body: JSON.stringify({ project_key: `ARCH_${suffix}`, name: 'Temp' }),
+    });
+    assert.equal(tmpProj.status, 201);
+    const archivedProj = await httpJson(
+      `${apiBase}/api/v1/mvp/projects/${tmpProj.json.id}/archive`,
+      { method: 'POST' },
+    );
+    assert.equal(archivedProj.status, 200);
+    assert.ok(archivedProj.json.archived_at);
+
+    // (c) Full Baseline Management API lifecycle (re-upload reuse, v3 diff, JSON version, conflict, list, get, archive).
+    assert.equal(
+      (
+        await httpJson(`${apiBase}/api/v1/baselines`, {
+          method: 'POST',
+          body: JSON.stringify({ name: 'Bad Proj', projectId: randomUUID() }),
+        })
+      ).status,
+      422,
+    );
+    assert.equal(
+      (
+        await fetch(
+          `${apiBase}/api/v1/baselines/${baselineId}/versions/upload`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/pdf' },
+            body: Buffer.from('not-a-pdf'),
+          },
+        )
+      ).status,
+      415,
+    );
+    assert.equal(
+      (
+        await fetch(
+          `${apiBase}/api/v1/baselines/${baselineId}/versions/upload?version=1`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/pdf' },
+            body: goldenBytes,
+          },
+        )
+      ).status,
+      409,
+    );
+    const blV2Res = await fetch(
+      `${apiBase}/api/v1/baselines/${baselineId}/versions/upload`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/pdf' },
+        body: goldenBytes,
+      },
+    );
+    assert.equal(blV2Res.status, 201);
+    const blV2Json = await blV2Res.json();
+    assert.equal(blV2Json.version.version, 2);
+    assert.equal(blV2Json.reusedArtifact, true);
+
+    const blV3Bytes = buildPdf('IntelliDocQE Golden Policy V3 DIFFERENT');
+    const blV3Res = await fetch(
+      `${apiBase}/api/v1/baselines/${baselineId}/versions/upload`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/pdf' },
+        body: blV3Bytes,
+      },
+    );
+    assert.equal(blV3Res.status, 201);
+    const blV3Json = await blV3Res.json();
+    assert.equal(blV3Json.version.version, 3);
+    assert.equal(blV3Json.reusedArtifact, false);
+
+    const blV4Res = await httpJson(
+      `${apiBase}/api/v1/baselines/${baselineId}/versions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          artifactId: blUploadJson.version.artifactId,
+        }),
+      },
+    );
+    assert.equal(blV4Res.status, 201);
+    assert.equal(blV4Res.json.version.version, 4);
+    assert.equal(blV4Res.json.reusedArtifact, true);
+    assert.equal(
+      (
+        await httpJson(`${apiBase}/api/v1/baselines/${baselineId}/versions`, {
+          method: 'POST',
+          body: JSON.stringify({
+            artifactId: blUploadJson.version.artifactId,
+            version: 4,
+          }),
+        })
+      ).status,
+      409,
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/baselines/${baselineId}/versions/${baselineVersionId}`,
+        )
+      ).status,
+      200,
+    );
+    const archBl = await httpJson(`${apiBase}/api/v1/baselines`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Archivable Baseline',
+        projectId,
+        documentType: 'notice',
+      }),
+    });
+    assert.equal(archBl.status, 201);
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/baselines/${archBl.json.id}/versions/${baselineVersionId}`,
+        )
+      ).status,
+      404,
+    );
+    const archivedBlRes = await httpJson(
+      `${apiBase}/api/v1/baselines/${archBl.json.id}/archive`,
+      { method: 'POST' },
+    );
+    assert.equal(archivedBlRes.status, 200);
+    assert.ok(archivedBlRes.json.archivedAt);
+    const blListActive = await httpJson(
+      `${apiBase}/api/v1/baselines?projectId=${projectId}&includeArchived=false&limit=10`,
+    );
+    assert.equal(blListActive.status, 200);
+    assert.equal(blListActive.json.items.length, 1);
+    const blListAll = await httpJson(
+      `${apiBase}/api/v1/baselines?projectId=${projectId}&includeArchived=true&limit=1`,
+    );
+    assert.equal(blListAll.status, 200);
+    assert.ok(blListAll.json.nextCursor);
+    const blListPage2 = await httpJson(
+      `${apiBase}/api/v1/baselines?projectId=${projectId}&includeArchived=true&limit=10&cursor=${encodeURIComponent(blListAll.json.nextCursor)}`,
+    );
+    assert.equal(blListPage2.json.items.length, 1);
+    assertDisjointIds(blListAll.json.items, blListPage2.json.items);
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/baselines/${baselineId}`)).json
+        .versionCount,
+      4,
+    );
+
+    // (d) QA batch with test data version pinning, multi-PDF attempt, whitespace toggle, multi-page mismatch, and evidence uploads.
+    const batchQa = await httpJson(`${apiBase}/api/v1/mvp/execution_batches`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        external_run_id: `qa-batch-${suffix}`,
+        framework: 'generic-http',
+        environment: 'qa',
+      }),
+    });
+    assert.equal(batchQa.status, 201);
+
+    const dataSet = await httpJson(`${apiBase}/api/v1/mvp/test_data_sets`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        data_key: `ds-${suffix}`,
+        name: 'Policy Inputs',
+      }),
+    });
+    assert.equal(dataSet.status, 201);
+    const dataVersion = await httpJson(
+      `${apiBase}/api/v1/mvp/test_data_versions`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          data_set_id: dataSet.json.id,
+          version: 1,
+          payload_sha256: sha256(Buffer.from('{"state":"CA"}')),
+          schema_version: 'v1',
+        }),
+      },
+    );
+    assert.equal(dataVersion.status, 201);
+
+    const qaSr = await httpJson(`${apiBase}/api/v1/mvp/scenario_runs`, {
+      method: 'POST',
+      body: JSON.stringify({
+        project_id: projectId,
+        batch_id: batchQa.json.id,
+        test_case_id: leafCase.json.id,
+        example_key: 'multi-doc',
+        external_execution_id: `qa-exec-${suffix}`,
+        tags: ['@multi-doc'],
+      }),
+    });
+    assert.equal(qaSr.status, 201);
+    const qaAttempt = await httpJson(
+      `${apiBase}/api/v1/mvp/scenario_attempts`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          scenario_run_id: qaSr.json.id,
+          attempt_number: 1,
+          data_version_id: dataVersion.json.id,
+        }),
+      },
+    );
+    assert.equal(qaAttempt.status, 201);
+
+    // Multiple document requests & comparisons on one attempt:
+    // 1) pinned to v1 (must stay match even after v3 exists!)
+    // 2) multi-page PDF vs v1 (mismatch)
+    // 3) line-break PDF with ignoreWhitespace=true (match)
+    // 4) line-break PDF with ignoreWhitespace=false (mismatch)
+    const docPinV1 = `rel_pinv1_${suffix}`;
+    const docMultiPage = `rel_2page_${suffix}`;
+    const docWsTrue = `rel_wstrue_${suffix}`;
+    const docWsFalse = `rel_wsfalse_${suffix}`;
+    const lineBreakPdf = buildPdfLines([
+      'IntelliDocQE',
+      'Golden',
+      'Policy',
+      '100',
+    ]);
+    await publishAtomic(sourceDir, docPinV1, goldenBytes);
+    await publishAtomic(
+      sourceDir,
+      docMultiPage,
+      buildTwoPagePdf('IntelliDocQE Golden Policy 100', 'Extra Page 2'),
+    );
+    await publishAtomic(sourceDir, docWsTrue, lineBreakPdf);
+    await publishAtomic(sourceDir, docWsFalse, lineBreakPdf);
+
+    async function attachDocAndCompare(docId, ignoreWhitespace) {
+      const dr = await httpJson(`${apiBase}/api/v1/mvp/document_requests`, {
+        method: 'POST',
+        body: JSON.stringify({
+          attempt_id: qaAttempt.json.id,
+          request_key: `req-${docId}`,
+          document_type: 'policy',
+          source_type: 'local',
+          source_reference: docId,
+          mode: 'fetch-only',
+          deadline_at: new Date(Date.now() + 60_000).toISOString(),
+        }),
+      });
+      assert.equal(dr.status, 201);
+      const cmp = await httpJson(`${apiBase}/api/v1/comparison-runs`, {
+        method: 'POST',
+        body: JSON.stringify({
+          baselineVersionId, // v1 pin
+          source: { type: 'local', documentId: docId },
+          comparisonOptions: { ignoreWhitespace },
+          timeoutSeconds: 60,
+          scenarioAttemptId: qaAttempt.json.id,
+          documentRequestId: dr.json.id,
+        }),
+      });
+      assert.equal(cmp.status, 201);
+      return { docReqId: dr.json.id, cmpId: cmp.json.id };
+    }
+
+    const pinFlow = await attachDocAndCompare(docPinV1, false);
+    const mpFlow = await attachDocAndCompare(docMultiPage, false);
+    const wsTrueFlow = await attachDocAndCompare(docWsTrue, true);
+    const wsFalseFlow = await attachDocAndCompare(docWsFalse, false);
+
+    // Record manual events (2 distinct types for event filtering & pagination).
+    assert.equal(
+      (
+        await httpJson(`${apiBase}/api/v1/mvp/execution_events`, {
+          method: 'POST',
+          body: JSON.stringify({
+            attempt_id: qaAttempt.json.id,
+            event_key: 'qa-evt-1',
+            event_type: 'document.requested',
+            safe_metadata: { count: 4 },
+          }),
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await httpJson(`${apiBase}/api/v1/mvp/execution_events`, {
+          method: 'POST',
+          body: JSON.stringify({
+            attempt_id: qaAttempt.json.id,
+            event_key: 'qa-evt-2',
+            event_type: 'comparison.queued',
+            safe_metadata: { count: 4 },
+          }),
+        })
+      ).status,
+      201,
+    );
+
+    // Record a document_request_attempt and standalone document_request finish transition.
+    const manualDr = await httpJson(`${apiBase}/api/v1/mvp/document_requests`, {
+      method: 'POST',
+      body: JSON.stringify({
+        attempt_id: qaAttempt.json.id,
+        request_key: `req-manual-${suffix}`,
+        document_type: 'notice',
+        source_type: 'local',
+        source_reference: `manual_${suffix}`,
+        mode: 'fetch-only',
+        deadline_at: new Date(Date.now() + 60_000).toISOString(),
+      }),
+    });
+    assert.equal(manualDr.status, 201);
+    assert.equal(
+      (
+        await httpJson(`${apiBase}/api/v1/mvp/document_request_attempts`, {
+          method: 'POST',
+          body: JSON.stringify({
+            document_request_id: manualDr.json.id,
+            attempt_number: 1,
+            operation: 'submit',
+            status: 'success',
+          }),
+        })
+      ).status,
+      201,
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/document_requests/${manualDr.json.id}/finish`,
+          { method: 'POST', body: JSON.stringify({ status: 'submitted' }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/document_requests/${manualDr.json.id}/finish`,
+          { method: 'POST', body: JSON.stringify({ status: 'ready' }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/document_requests/${manualDr.json.id}/finish`,
+          { method: 'POST', body: JSON.stringify({ status: 'failed' }) },
+        )
+      ).status,
+      409,
+    );
+
+    // Finish QA attempt and QA batch (plus double-finish 409 check).
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/scenario_attempts/${qaAttempt.json.id}/finish`,
+          { method: 'POST', body: JSON.stringify({ status: 'passed' }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/execution_batches/${batchQa.json.id}/finish`,
+          { method: 'POST', body: JSON.stringify({ status: 'passed' }) },
+        )
+      ).status,
+      200,
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/mvp/execution_batches/${batchQa.json.id}/finish`,
+          { method: 'POST', body: JSON.stringify({ status: 'failed' }) },
+        )
+      ).status,
+      409,
+    );
+
+    // (e) Upload evidence across all owner types & kinds (report JSON, screenshot PNG, log text) + reuse evidence_links.
+    const reportPayload = Buffer.from('{"runner":"external","ok":true}');
+    const logPayload = Buffer.from('INFO document generated\n');
+    const evAttemptReport = await fetch(
+      `${apiBase}/api/v1/mvp/evidence-upload/${qaAttempt.json.id}?kind=report`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: reportPayload,
+      },
+    );
+    assert.equal(evAttemptReport.status, 201);
+    const evAttemptReportJson = await evAttemptReport.json();
+
+    const evAttemptPng = await fetch(
+      `${apiBase}/api/v1/mvp/evidence-upload/attempt/${qaAttempt.json.id}?kind=screenshot`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'image/png' },
+        body: minimalPng,
+      },
+    );
+    assert.equal(evAttemptPng.status, 201);
+    const evAttemptPngJson = await evAttemptPng.json();
+
+    const evDocLog = await fetch(
+      `${apiBase}/api/v1/mvp/evidence-upload/document-request/${pinFlow.docReqId}?kind=log`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'text/plain' },
+        body: logPayload,
+      },
+    );
+    assert.equal(evDocLog.status, 201);
+    const evDocLogJson = await evDocLog.json();
+
+    const evCmpReport = await fetch(
+      `${apiBase}/api/v1/mvp/evidence-upload/comparison-run/${pinFlow.cmpId}?kind=report`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: reportPayload,
+      },
+    );
+    assert.equal(evCmpReport.status, 201);
+    const evCmpReportJson = await evCmpReport.json();
+    assert.equal(evCmpReportJson.reused, false);
+    assert.equal(
+      evCmpReportJson.evidence.artifact_id,
+      evAttemptReportJson.evidence.artifact_id,
+    );
+
+    // Re-uploading the same payload to the same owner returns 200 with reused=true.
+    const evCmpReportReplay = await fetch(
+      `${apiBase}/api/v1/mvp/evidence-upload/comparison-run/${pinFlow.cmpId}?kind=report`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: reportPayload,
+      },
+    );
+    assert.equal(evCmpReportReplay.status, 200);
+    const evCmpReportReplayJson = await evCmpReportReplay.json();
+    assert.equal(evCmpReportReplayJson.reused, true);
+    assert.equal(
+      evCmpReportReplayJson.evidence.id,
+      evCmpReportJson.evidence.id,
+    );
+
+    // Reuse artifact_id directly via POST /api/v1/mvp/evidence_links & list via GET /api/v1/mvp/evidence_links.
+    const reuseLink = await httpJson(`${apiBase}/api/v1/mvp/evidence_links`, {
+      method: 'POST',
+      body: JSON.stringify({
+        artifact_id: evAttemptReportJson.evidence.artifact_id,
+        document_request_id: mpFlow.docReqId,
+        kind: 'report',
+      }),
+    });
+    assert.equal(reuseLink.status, 201);
+    assert.ok(
+      (await httpJson(`${apiBase}/api/v1/mvp/evidence_links`)).json.length >= 5,
+    );
+
+    // Download evidence via MVP endpoint and verify exact bytes + headers.
+    const mvpDl = await fetch(
+      `${apiBase}/api/v1/mvp/evidence-download/${evDocLogJson.evidence.id}`,
+    );
+    assert.equal(mvpDl.status, 200);
+    assert.equal(mvpDl.headers.get('cache-control'), 'no-store');
+    assert.equal(mvpDl.headers.get('x-content-type-options'), 'nosniff');
+    assert.ok(Buffer.from(await mvpDl.arrayBuffer()).equals(logPayload));
+
+    // (f) Standalone legacy comparison run (no scenarioAttemptId / documentRequestId).
+    const docStandalone = `rel_standalone_${suffix}`;
+    await publishAtomic(sourceDir, docStandalone, goldenBytes);
+    const standaloneCmp = await httpJson(`${apiBase}/api/v1/comparison-runs`, {
+      method: 'POST',
+      body: JSON.stringify({
+        baselineVersionId,
+        source: { type: 'local', documentId: docStandalone },
+        comparisonOptions: { ignoreWhitespace: false },
+        timeoutSeconds: 60,
+      }),
+    });
+    assert.equal(standaloneCmp.status, 201);
+    assert.equal(standaloneCmp.json.scenarioAttemptId, null);
+    assert.equal(standaloneCmp.json.documentRequestId, null);
+
+    await waitFor(async () => {
+      const [p, mp, wt, wf, st] = await Promise.all([
+        httpJson(`${apiBase}/api/v1/comparison-runs/${pinFlow.cmpId}`),
+        httpJson(`${apiBase}/api/v1/comparison-runs/${mpFlow.cmpId}`),
+        httpJson(`${apiBase}/api/v1/comparison-runs/${wsTrueFlow.cmpId}`),
+        httpJson(`${apiBase}/api/v1/comparison-runs/${wsFalseFlow.cmpId}`),
+        httpJson(`${apiBase}/api/v1/comparison-runs/${standaloneCmp.json.id}`),
+      ]);
+      return (
+        p.json?.status === 'completed' &&
+        mp.json?.status === 'completed' &&
+        wt.json?.status === 'completed' &&
+        wf.json?.status === 'completed' &&
+        st.json?.status === 'completed'
+      );
+    }, 'QA multi-PDF, whitespace toggle, multi-page, and standalone runs');
+
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/comparison-runs/${pinFlow.cmpId}`))
+        .json.verdict,
+      'match',
+    );
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/comparison-runs/${mpFlow.cmpId}`)).json
+        .verdict,
+      'mismatch',
+    );
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/comparison-runs/${wsTrueFlow.cmpId}`))
+        .json.verdict,
+      'match',
+    );
+    assert.equal(
+      (await httpJson(`${apiBase}/api/v1/comparison-runs/${wsFalseFlow.cmpId}`))
+        .json.verdict,
+      'mismatch',
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/comparison-runs/${standaloneCmp.json.id}`,
+        )
+      ).json.verdict,
+      'match',
+    );
+
+    // Verify multi-page mismatch persisted findings.
+    const mpReport = await httpJson(
+      `${apiBase}/api/v1/reports/comparisons/${mpFlow.cmpId}`,
+    );
+    assert.equal(mpReport.status, 200);
+    assert.equal(mpReport.json.comparisonVerdict, 'mismatch');
+    assert.ok(mpReport.json.findingsTotal >= 1);
+
+    // Check attempt detail returns dataVersion, 3-level nodePath, 4 comparisons, and all uploaded deduplicated evidence IDs.
+    const qaAttemptDetail = await httpJson(
+      `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}`,
+    );
+    assert.equal(qaAttemptDetail.status, 200);
+    assert.equal(qaAttemptDetail.json.dataVersion.id, dataVersion.json.id);
+    assert.equal(qaAttemptDetail.json.dataVersion.version, 1);
+    assert.equal(
+      qaAttemptDetail.json.dataVersion.payloadSha256,
+      sha256(Buffer.from('{"state":"CA"}')),
+    );
+    assert.equal(qaAttemptDetail.json.nodePath.length, 3);
+    assert.equal(qaAttemptDetail.json.comparisons.length, 4);
+    assert.equal(qaAttemptDetail.json.automationStatus, 'passed');
+    const detailEvidenceIds = new Set(
+      qaAttemptDetail.json.evidence.map((e) => e.id),
+    );
+    assert.equal(detailEvidenceIds.size, qaAttemptDetail.json.evidence.length);
+    for (const expectedId of [
+      evAttemptReportJson.evidence.id,
+      evAttemptPngJson.evidence.id,
+      evDocLogJson.evidence.id,
+      evCmpReportJson.evidence.id,
+      reuseLink.json.id,
+    ]) {
+      assert.ok(
+        detailEvidenceIds.has(expectedId),
+        `expected evidence link ${expectedId} in attempt detail`,
+      );
+    }
+
+    // (g) Comparison-runs list + cursor paging.
+    const cmpPage1 = await httpJson(
+      `${apiBase}/api/v1/comparison-runs?status=completed&limit=2`,
+    );
+    assert.equal(cmpPage1.status, 200);
+    assert.equal(cmpPage1.json.items.length, 2);
+    assert.ok(cmpPage1.json.nextCursor);
+    const cmpPage2 = await httpJson(
+      `${apiBase}/api/v1/comparison-runs?status=completed&limit=2&cursor=${encodeURIComponent(cmpPage1.json.nextCursor)}`,
+    );
+    assert.equal(cmpPage2.status, 200);
+    assert.equal(cmpPage2.json.items.length, 2);
+    assertDisjointIds(cmpPage1.json.items, cmpPage2.json.items);
+
+    // (h) Reporting history (subtree nodeId + filters + cursor) and attempt events (eventType + cursor + from).
+    const rptHist1 = await httpJson(
+      `${apiBase}/api/v1/reports/projects/${projectId}/history?nodeId=${lobNode.json.id}&limit=1`,
+    );
+    assert.equal(rptHist1.status, 200);
+    assert.equal(rptHist1.json.items.length, 1);
+    assert.ok(rptHist1.json.nextCursor);
+    const rptHist2 = await httpJson(
+      `${apiBase}/api/v1/reports/projects/${projectId}/history?nodeId=${lobNode.json.id}&limit=10&cursor=${encodeURIComponent(rptHist1.json.nextCursor)}`,
+    );
+    assert.equal(rptHist2.status, 200);
+    assert.ok(rptHist2.json.items.length >= 1);
+    assertDisjointIds(rptHist1.json.items, rptHist2.json.items, 'attemptId');
+    const rptHistQa = await httpJson(
+      `${apiBase}/api/v1/reports/projects/${projectId}/history?nodeId=${lobNode.json.id}&environment=qa&verdict=mismatch&limit=10`,
+    );
+    assert.equal(rptHistQa.status, 200);
+    assert.equal(rptHistQa.json.items.length, 1);
+    assert.equal(rptHistQa.json.items[0].attemptId, qaAttempt.json.id);
+
+    const evtPage1 = await httpJson(
+      `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}/events?limit=1`,
+    );
+    assert.equal(evtPage1.status, 200);
+    assert.equal(evtPage1.json.items.length, 1);
+    assert.ok(evtPage1.json.nextCursor);
+    const evtPage2 = await httpJson(
+      `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}/events?limit=10&cursor=${encodeURIComponent(evtPage1.json.nextCursor)}`,
+    );
+    assert.equal(evtPage2.status, 200);
+    assert.equal(evtPage2.json.items.length, 1);
+    assertDisjointIds(evtPage1.json.items, evtPage2.json.items);
+    const evtFiltered = await httpJson(
+      `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}/events?eventType=comparison.queued`,
+    );
+    assert.equal(evtFiltered.status, 200);
+    assert.equal(evtFiltered.json.items.length, 1);
+    const futureIso = encodeURIComponent(
+      new Date(Date.now() + 86_400_000).toISOString(),
+    );
+    assert.equal(
+      (
+        await httpJson(
+          `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}/events?from=${futureIso}`,
+        )
+      ).json.items.length,
+      0,
+    );
+    console.log(
+      '[release-test] Full HTTP lifecycle verified (docs, 3-level tree/archive, baselines v1-v4, test data, multi-PDF, whitespace/multipage, evidence uploads, standalone run, paging, events)',
+    );
 
     // 11. Worker crash recovery: SIGKILL worker-1 mid-lease, start worker-2, verify stale recovery.
     const docCrash = `rel_crash_${suffix}`;
