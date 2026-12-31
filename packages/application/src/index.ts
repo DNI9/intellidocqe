@@ -163,3 +163,12 @@ export type {
   ReportingStore,
   ScenarioHistoryItem,
 } from './reporting.js';
+
+export type {
+  BaselineListFilter,
+  BaselineStore,
+  BaselineSummary,
+  BaselineVersionRecord,
+  CreateBaselineOutcome,
+  CreateBaselineVersionOutcome,
+} from './baselines.js';

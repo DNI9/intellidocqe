@@ -1,17 +1,18 @@
 # Forward-only database migration plan
 
-**Status:** Migrations `0000`–`0009` are implemented and verified on PostgreSQL 17. Preserve all applied migrations and Drizzle journal entries.
+**Status:** Migrations `0000`–`0010` are implemented and verified on PostgreSQL 17. Preserve all applied migrations and Drizzle journal entries.
 
-| Migration                        | Phase | Tables / changes                                                             | Status / compatibility                       |
-| -------------------------------- | ----- | ---------------------------------------------------------------------------- | -------------------------------------------- |
-| `0002_project_catalog.sql`       | 1     | Projects, node types/tree, test cases, automation bindings                   | Implemented; existing four tables unchanged  |
-| `0003_execution_history.sql`     | 2     | Batches, scenario runs/attempts, steps, test-data versions                   | Implemented; comparisons remain standalone   |
-| `0004_document_links.sql`        | 3     | Document requests, optional comparison FKs                                   | Implemented; new comparison FKs nullable     |
-| `0005_evidence_links.sql`        | 4     | Evidence ownership, indexes                                                  | Implemented; reuses immutable artifacts      |
-| `0006_phase1_to_4_hardening.sql` | 1–4   | Depth-change guard, metadata columns, immutability, evidence uniqueness      | Implemented; additive & legacy-compatible    |
-| `0007_worker_leases.sql`         | 5     | Leases, fencing, due-work/stale-lease indexes                                | Implemented; preserves status/verdict checks |
-| `0008_comparison_findings.sql`   | 6     | Immutable findings table and report metadata index                           | Implemented; no historical verdict rewrites  |
-| `0009_reporting_indexes.sql`     | 8     | Additional reporting/log indexes (`execution_events` already exists in 0003) | Implemented; additive read-path indexes      |
+| Migration                        | Phase | Tables / changes                                                               | Status / compatibility                       |
+| -------------------------------- | ----- | ------------------------------------------------------------------------------ | -------------------------------------------- |
+| `0002_project_catalog.sql`       | 1     | Projects, node types/tree, test cases, automation bindings                     | Implemented; existing four tables unchanged  |
+| `0003_execution_history.sql`     | 2     | Batches, scenario runs/attempts, steps, test-data versions                     | Implemented; comparisons remain standalone   |
+| `0004_document_links.sql`        | 3     | Document requests, optional comparison FKs                                     | Implemented; new comparison FKs nullable     |
+| `0005_evidence_links.sql`        | 4     | Evidence ownership, indexes                                                    | Implemented; reuses immutable artifacts      |
+| `0006_phase1_to_4_hardening.sql` | 1–4   | Depth-change guard, metadata columns, immutability, evidence uniqueness        | Implemented; additive & legacy-compatible    |
+| `0007_worker_leases.sql`         | 5     | Leases, fencing, due-work/stale-lease indexes                                  | Implemented; preserves status/verdict checks |
+| `0008_comparison_findings.sql`   | 6     | Immutable findings table and report metadata index                             | Implemented; no historical verdict rewrites  |
+| `0009_reporting_indexes.sql`     | 8     | Additional reporting/log indexes (`execution_events` already exists in 0003)   | Implemented; additive read-path indexes      |
+| `0010_baseline_metadata.sql`     | API   | Nullable `project_id`, `document_type`, `archived_at` + indexes on `baselines` | Implemented; legacy baselines remain valid   |
 
 Future numbers are reservations, not files to create now. Recheck the actual migration journal before implementation.
 

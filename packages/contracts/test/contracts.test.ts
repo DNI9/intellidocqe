@@ -3,14 +3,18 @@ import {
   CONTRACT_VERSION,
   attemptEventsQuerySchema,
   comparisonFindingsQuerySchema,
+  createBaselineSchema,
+  createBaselineVersionSchema,
   finishAttemptSchema,
   finishBatchSchema,
   idempotencyKeySchema,
+  listBaselinesQuerySchema,
   mvpResourceSchemas,
   projectSummaryQuerySchema,
   reportHistoryQuerySchema,
   submitComparisonRunSchema,
   transitionDocumentRequestSchema,
+  uploadBaselineVersionQuerySchema,
 } from '../src/index.js';
 
 const id1 = '11111111-1111-4111-8111-111111111111';
@@ -164,6 +168,47 @@ describe('@intellidocqe/contracts v1', () => {
     ).toBe(false);
     expect(
       comparisonFindingsQuerySchema.safeParse({ offset: '-1' }).success,
+    ).toBe(false);
+  });
+
+  it('validates baseline management schemas strictly', () => {
+    expect(
+      createBaselineSchema.safeParse({
+        name: 'Policy Golden',
+        projectId: id1,
+        documentType: 'policy',
+      }).success,
+    ).toBe(true);
+    expect(createBaselineSchema.safeParse({ name: '   ' }).success).toBe(false);
+    expect(
+      createBaselineSchema.safeParse({ name: 'Golden', extra: true }).success,
+    ).toBe(false);
+
+    const list = listBaselinesQuerySchema.safeParse({
+      projectId: id1,
+      documentType: 'policy',
+      includeArchived: 'true',
+      limit: '10',
+    });
+    expect(list.success).toBe(true);
+    if (list.success) expect(list.data.limit).toBe(10);
+    expect(listBaselinesQuerySchema.safeParse({ limit: '101' }).success).toBe(
+      false,
+    );
+
+    expect(
+      createBaselineVersionSchema.safeParse({ artifactId: id2, version: 2 })
+        .success,
+    ).toBe(true);
+    expect(
+      createBaselineVersionSchema.safeParse({ artifactId: id2, version: 0 })
+        .success,
+    ).toBe(false);
+    expect(
+      uploadBaselineVersionQuerySchema.safeParse({ version: '3' }).success,
+    ).toBe(true);
+    expect(
+      uploadBaselineVersionQuerySchema.safeParse({ version: '-1' }).success,
     ).toBe(false);
   });
 });

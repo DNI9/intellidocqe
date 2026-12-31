@@ -5,6 +5,7 @@ import {
   createRunStore,
   createMvpStore,
   createReportingStore,
+  createBaselineStore,
 } from '@intellidocqe/persistence';
 import { hashRun } from './run-routes.js';
 import { randomUUID } from 'node:crypto';
@@ -51,6 +52,7 @@ const artifactStorage = artifactStorageDir
   ? createLocalArtifactStorage(artifactStorageDir)
   : undefined;
 const reportingStore = db ? createReportingStore(db.database) : undefined;
+const baselineStore = db ? createBaselineStore(db.database) : undefined;
 const readiness: ReadinessChecks = {};
 if (db) {
   readiness.database = async () => {
@@ -74,6 +76,7 @@ const server = createServer(
     artifactStorage,
     reportingStore,
     readiness,
+    baselineStore,
   ),
 );
 

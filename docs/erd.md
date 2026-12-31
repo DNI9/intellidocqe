@@ -1,6 +1,6 @@
 # IntelliDocQE MVP ERD and schema contract
 
-**Status:** Migrations `0000`–`0009` implemented and verified on PostgreSQL 17. Existing SQL migrations are authoritative.
+**Status:** Migrations `0000`–`0010` implemented and verified on PostgreSQL 17. Existing SQL migrations are authoritative.
 
 ## Existing physical schema
 

@@ -33,7 +33,7 @@
 
 1. `comparison_runs.source_type` currently permits only `local`; vendor connectors need a new migration.
 2. Current idempotency key uniqueness is deployment-wide; project-scoped ingestion needs distinct scope.
-3. `baselines` has no project/document type; add nullable columns before any deterministic backfill.
+3. `baselines` now supports nullable `project_id`, `document_type`, and `archived_at` (`0010_baseline_metadata.sql`); legacy rows remain NULL until deterministic backfill.
 4. Existing immutable triggers protect terminal runs and pinned inputs; worker lease transitions must honor them.
 5. Historical execution and step data belong in separate tables, not directly in `comparison_runs`.
 

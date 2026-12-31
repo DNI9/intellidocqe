@@ -1,5 +1,6 @@
 import type {
   ArtifactStoragePort,
+  BaselineStore,
   DocumentAcquisitionService,
   ReportingStore,
   RunService,
@@ -14,6 +15,7 @@ import { randomUUID } from 'node:crypto';
 import { createRunRouter } from './run-routes.js';
 import { createMvpRouter } from './mvp-routes.js';
 import { createReportingRouter } from './reporting-routes.js';
+import { createBaselineRouter } from './baseline-routes.js';
 import type { MvpStore } from '@intellidocqe/persistence';
 
 export const errorHandler: ErrorRequestHandler = (
@@ -58,6 +60,7 @@ export function createApp(
   storage?: ArtifactStoragePort,
   reports?: ReportingStore,
   readiness?: ReadinessChecks,
+  baselines?: BaselineStore,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -89,7 +92,11 @@ export function createApp(
   app.use(cors({ origin: config.CORS_ORIGINS, credentials: false }));
   const jsonParser = express.json({ limit: '1mb', strict: true });
   app.use((req, res, next) => {
-    if (req.path.startsWith('/api/v1/mvp/evidence-upload/')) {
+    if (
+      req.path.startsWith('/api/v1/mvp/evidence-upload/') ||
+      (req.path.startsWith('/api/v1/baselines/') &&
+        req.path.endsWith('/versions/upload'))
+    ) {
       next();
       return;
     }
@@ -215,6 +222,13 @@ export function createApp(
     ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
   ) {
     app.use('/api/v1/reports', createReportingRouter(reports, mvp, storage));
+  }
+  if (
+    baselines &&
+    config.NODE_ENV !== 'production' &&
+    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
+  ) {
+    app.use('/api/v1/baselines', createBaselineRouter(baselines, storage, mvp));
   }
   app.use((_req, res) => {
     res

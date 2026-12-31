@@ -265,3 +265,27 @@ export const comparisonFindingsQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
 });
+
+// Baseline management API schemas.
+export const createBaselineSchema = z.strictObject({
+  name: nameSchema,
+  projectId: uuidSchema.optional(),
+  documentType: keySchema.optional(),
+});
+
+export const listBaselinesQuerySchema = z.strictObject({
+  projectId: uuidSchema.optional(),
+  documentType: keySchema.optional(),
+  includeArchived: z.enum(['true', 'false']).optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  cursor: z.string().max(512).optional(),
+});
+
+export const createBaselineVersionSchema = z.strictObject({
+  artifactId: uuidSchema,
+  version: z.int().positive().optional(),
+});
+
+export const uploadBaselineVersionQuerySchema = z.strictObject({
+  version: z.coerce.number().int().positive().optional(),
+});

@@ -17,11 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import pg from 'pg';
 import { createLocalArtifactStorage } from '@intellidocqe/artifact-storage';
-import {
-  createRepositories,
-  openDatabase,
-  readDatabaseUrl,
-} from '@intellidocqe/persistence';
+import { readDatabaseUrl } from '@intellidocqe/persistence';
 
 const execFileAsync = promisify(execFile);
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -264,14 +260,23 @@ async function verifyLegacyUpgrade(adminClient, baseUrl, suffix) {
         );
       }
 
-      // Upgrade from 0001 -> 0009 twice.
+      // Upgrade from 0001 -> 0010 twice.
       await runMigrate(upgUrl);
       await runMigrate(upgUrl);
 
       const countRes = await client.query(
         `SELECT COUNT(*)::int AS cnt FROM drizzle.__drizzle_migrations`,
       );
-      assert.equal(countRes.rows[0].cnt, 10);
+      assert.equal(countRes.rows[0].cnt, 11);
+
+      const blRes = await client.query(
+        `SELECT project_id, document_type, archived_at FROM intellidocqe.baselines WHERE id = $1`,
+        [baselineId],
+      );
+      assert.equal(blRes.rowCount, 1);
+      assert.equal(blRes.rows[0].project_id, null);
+      assert.equal(blRes.rows[0].document_type, null);
+      assert.equal(blRes.rows[0].archived_at, null);
 
       for (const item of seededIds) {
         const rowRes = await client.query(
@@ -289,7 +294,7 @@ async function verifyLegacyUpgrade(adminClient, baseUrl, suffix) {
         assert.equal(r.document_request_id, null);
       }
       console.log(
-        '[release-test] Legacy upgrade 0000-0001 -> 0009 verified (5 legacy rows intact, repeat migration no-op)',
+        '[release-test] Legacy upgrade 0000-0001 -> 0010 verified (5 legacy rows & baseline intact, repeat migration no-op)',
       );
     } finally {
       await client.end();
@@ -317,7 +322,7 @@ async function main() {
   let worker2Proc;
 
   try {
-    // 1. Verify legacy upgrade path (0000-0001 -> 0009).
+    // 1. Verify legacy upgrade path (0000-0001 -> 0010).
     await verifyLegacyUpgrade(adminClient, baseUrl, suffix);
 
     // 2. Create fresh disposable E2E database and migrate twice.
@@ -325,41 +330,11 @@ async function main() {
     await runMigrate(e2eUrl);
     await runMigrate(e2eUrl);
     console.log(
-      '[release-test] Fresh DB migrated twice through 0009 (idempotent)',
+      '[release-test] Fresh DB migrated twice through 0010 (idempotent)',
     );
 
-    // Seed golden PDF artifact + baseline revision (no baseline HTTP endpoint yet).
     const goldenBytes = buildPdf('IntelliDocQE Golden Policy 100');
     const storage = createLocalArtifactStorage(artifactDir);
-    const goldenStored = await storage.putPdf(goldenBytes);
-    const baselineId = randomUUID();
-    const baselineVersionId = randomUUID();
-    const seedDb = openDatabase(e2eUrl);
-    try {
-      const repos = createRepositories(seedDb.database);
-      await repos.artifacts.register({ id: randomUUID(), ...goldenStored });
-      const artLookup = new pg.Client({ connectionString: e2eUrl });
-      await artLookup.connect();
-      let goldenArtifactId;
-      try {
-        const res = await artLookup.query(
-          `SELECT id FROM intellidocqe.artifacts WHERE storage_key = $1`,
-          [goldenStored.storageKey],
-        );
-        goldenArtifactId = res.rows[0].id;
-      } finally {
-        await artLookup.end();
-      }
-      await repos.baselines.create({ id: baselineId, name: 'Release Golden' });
-      await repos.baselines.addApprovedVersion({
-        id: baselineVersionId,
-        baselineId,
-        version: 1,
-        artifactId: goldenArtifactId,
-      });
-    } finally {
-      await seedDb.close();
-    }
 
     // 3. Start compiled API and active worker processes.
     const port = await getFreePort();
@@ -477,6 +452,52 @@ async function main() {
     );
     assert.equal(resolved.status, 200);
     assert.equal(resolved.json.testCase.id, testCase.json.id);
+
+    // 4b. Create golden baseline and upload approved PDF revision over HTTP.
+    const blRes = await httpJson(`${apiBase}/api/v1/baselines`, {
+      method: 'POST',
+      body: JSON.stringify({
+        name: 'Release Golden',
+        projectId,
+        documentType: 'policy',
+      }),
+    });
+    assert.equal(blRes.status, 201);
+    const baselineId = blRes.json.id;
+
+    const blUploadRes = await fetch(
+      `${apiBase}/api/v1/baselines/${baselineId}/versions/upload`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/pdf' },
+        body: goldenBytes,
+      },
+    );
+    assert.equal(blUploadRes.status, 201);
+    const blUploadJson = await blUploadRes.json();
+    const baselineVersionId = blUploadJson.version.id;
+    const goldenStorageKey = blUploadJson.version.artifact.storageKey;
+    assert.equal(blUploadJson.version.version, 1);
+
+    const blVersionsRes = await httpJson(
+      `${apiBase}/api/v1/baselines/${baselineId}/versions`,
+    );
+    assert.equal(blVersionsRes.status, 200);
+    assert.equal(blVersionsRes.json.items.length, 1);
+
+    const blDlRes = await fetch(
+      `${apiBase}${blUploadJson.version.downloadUrl}`,
+    );
+    assert.equal(blDlRes.status, 200);
+    assert.equal(blDlRes.headers.get('cache-control'), 'no-store');
+    assert.equal(blDlRes.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(
+      sha256(Buffer.from(await blDlRes.arrayBuffer())),
+      blUploadJson.version.artifact.sha256,
+    );
+    console.log(
+      '[release-test] Baseline created, uploaded, listed, and verified over HTTP',
+    );
 
     // 5. Batch stays 'running' throughout; helper creates run+attempt+step+docReq+comparison.
     const batch = await httpJson(`${apiBase}/api/v1/mvp/execution_batches`, {
@@ -894,7 +915,7 @@ async function main() {
     assert.equal(cleanupReport.removedOrphanCount, 1);
     assert.equal(cleanupReport.removedTempCount, 1);
     assert.equal(await storage.exists(orphanStored.storageKey), false);
-    assert.equal(await storage.exists(goldenStored.storageKey), true);
+    assert.equal(await storage.exists(goldenStorageKey), true);
     console.log('[release-test] Orphan cleanup script verified');
 
     // 13. Graceful SIGTERM shutdown check on API and replacement worker.

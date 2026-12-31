@@ -30,7 +30,10 @@ export const artifacts = appSchema.table('artifacts', {
 
 export const baselines = appSchema.table('baselines', {
   id: uuid('id').primaryKey(),
+  projectId: uuid('project_id').references(() => projects.id),
+  documentType: text('document_type'),
   name: text('name').notNull(),
+  archivedAt: date('archived_at'),
   createdAt: date('created_at').notNull().default(statementTime),
 });
 

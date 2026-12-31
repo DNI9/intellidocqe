@@ -16,6 +16,7 @@ test('MVP migration journal is ordered and preserves existing migrations', () =>
     '0007_worker_leases',
     '0008_comparison_findings',
     '0009_reporting_indexes',
+    '0010_baseline_metadata',
   ]);
   for (const entry of journal.entries) {
     const sql = readFileSync(new URL(`${entry.tag}.sql`, root), 'utf8');
@@ -48,5 +49,8 @@ test('MVP relationships and immutability are declared', () => {
   );
   expect(read('0009_reporting_indexes.sql')).toMatch(
     /comparison_runs_attempt_created_idx/,
+  );
+  expect(read('0010_baseline_metadata.sql')).toMatch(
+    /baselines_project_created_idx/,
   );
 });
