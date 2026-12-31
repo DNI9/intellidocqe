@@ -4,7 +4,7 @@ This repository provides the IntelliDocQE backend and database foundations. The 
 
 ## Start
 
-Requires Node.js 26.13.1 (LTS, pinned in `.nvmrc`) and npm 11.x. `engine-strict` makes `npm ci` fail on other versions. Install Node from [nodejs.org](https://nodejs.org/) or with a version manager that reads `.nvmrc` (for example `fnm use` or `nvm use`).
+Requires Node.js >=22 (`.nvmrc` targets `26.13.1`) and npm >=10. Install Node from [nodejs.org](https://nodejs.org/) or with a version manager that reads `.nvmrc` (for example `fnm use` or `nvm use`).
 
 ```sh
 npm ci

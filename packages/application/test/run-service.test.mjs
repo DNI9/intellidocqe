@@ -68,3 +68,28 @@ test('distinguishes missing baseline, conflicting retry and infrastructure failu
     (error) => error === failure,
   );
 });
+
+test('forwards optional Phase 3 links and rejects documentRequestId without scenarioAttemptId', async () => {
+  let received;
+  const attemptId = '33333333-3333-4333-8333-333333333333';
+  const documentRequestId = '44444444-4444-4444-8444-444444444444';
+  const store = {
+    async create(input) {
+      received = input;
+      return { run: { id, ...input }, reused: false };
+    },
+  };
+  await assert.rejects(
+    createRunService(store, deps).submit(
+      { ...request, documentRequestId },
+      null,
+    ),
+    (error) => error instanceof RunError && error.code === 'INVALID_LINK',
+  );
+  await createRunService(store, deps).submit(
+    { ...request, scenarioAttemptId: attemptId, documentRequestId },
+    null,
+  );
+  assert.equal(received.scenarioAttemptId, attemptId);
+  assert.equal(received.documentRequestId, documentRequestId);
+});

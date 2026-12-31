@@ -4,7 +4,7 @@ import type {
   ComparisonRunRepository,
 } from '@intellidocqe/application';
 import { and, desc, eq, lt, or, sql } from 'drizzle-orm';
-import type { RunStore } from '@intellidocqe/application';
+import { RunError, type RunStore } from '@intellidocqe/application';
 import type { Database } from './database.js';
 import {
   artifacts,
@@ -96,18 +96,41 @@ export function createRepositories(db: RepositoryDatabase): {
   };
 }
 
-function missingBaseline(error: unknown): boolean {
+function pgErrorInfo(error: unknown): { code?: string; constraint?: string } {
   let current: unknown = error;
   for (let i = 0; i < 5; i += 1) {
-    if (typeof current !== 'object' || current === null) return false;
-    if (
-      'code' in current &&
-      current.code === '23503' &&
-      'constraint' in current &&
-      current.constraint === 'comparison_runs_baseline_version_id_fkey'
-    )
-      return true;
+    if (typeof current !== 'object' || current === null) return {};
+    if ('code' in current && typeof current.code === 'string') {
+      const constraint =
+        'constraint' in current && typeof current.constraint === 'string'
+          ? current.constraint
+          : undefined;
+      return constraint
+        ? { code: current.code, constraint }
+        : { code: current.code };
+    }
     current = 'cause' in current ? current.cause : undefined;
+  }
+  return {};
+}
+
+function missingBaseline(error: unknown): boolean {
+  const info = pgErrorInfo(error);
+  return (
+    info.code === '23503' &&
+    info.constraint === 'comparison_runs_baseline_version_id_fkey'
+  );
+}
+
+function invalidLink(error: unknown): boolean {
+  const info = pgErrorInfo(error);
+  if (info.code === '23514') return true;
+  if (
+    info.code === '23503' &&
+    (info.constraint === 'comparison_runs_document_request_id_fkey' ||
+      info.constraint === 'comparison_runs_scenario_attempt_id_fkey')
+  ) {
+    return true;
   }
   return false;
 }
@@ -115,6 +138,12 @@ function missingBaseline(error: unknown): boolean {
 export function createRunStore(db: Database): RunStore {
   return {
     async create(input) {
+      if (
+        input.documentRequestId !== null &&
+        input.scenarioAttemptId === null
+      ) {
+        throw new RunError('INVALID_LINK');
+      }
       if (input.idempotencyKey !== null) {
         const [previous] = await db
           .select()
@@ -138,6 +167,7 @@ export function createRunStore(db: Database): RunStore {
           .returning();
       } catch (error) {
         if (missingBaseline(error)) return null;
+        if (invalidLink(error)) throw new RunError('INVALID_LINK');
         throw error;
       }
       if (created) return { run: created, reused: false };

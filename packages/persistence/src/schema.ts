@@ -61,8 +61,12 @@ export const comparisonRuns = appSchema.table('comparison_runs', {
   deadlineAt: date('deadline_at').notNull(),
   nextPollAt: date('next_poll_at'),
   pollAttempts: integer('poll_attempts').notNull().default(0),
-  documentRequestId: uuid('document_request_id'),
-  scenarioAttemptId: uuid('scenario_attempt_id'),
+  documentRequestId: uuid('document_request_id').references(
+    () => documentRequests.id,
+  ),
+  scenarioAttemptId: uuid('scenario_attempt_id').references(
+    () => scenarioAttempts.id,
+  ),
   generatedArtifactId: uuid('generated_artifact_id').references(
     () => artifacts.id,
   ),
@@ -156,6 +160,7 @@ export const executionBatches = appSchema.table('execution_batches', {
   framework: text('framework').notNull(),
   environment: text('environment').notNull(),
   gitCommit: text('git_commit'),
+  ciId: text('ci_id'),
   status: text('status').notNull().default('running'),
   startedAt: date('started_at').notNull().default(statementTime),
   finishedAt: date('finished_at'),
@@ -173,6 +178,10 @@ export const scenarioRuns = appSchema.table('scenario_runs', {
     .references(() => testCases.id),
   exampleKey: text('example_key').notNull().default(''),
   externalExecutionId: text('external_execution_id').notNull(),
+  tags: jsonb('tags')
+    .$type<readonly string[]>()
+    .notNull()
+    .default(sql`'[]'::jsonb`),
   startedAt: date('started_at').notNull().default(statementTime),
 });
 export const scenarioAttempts = appSchema.table('scenario_attempts', {
@@ -182,6 +191,7 @@ export const scenarioAttempts = appSchema.table('scenario_attempts', {
     .references(() => scenarioRuns.id),
   attemptNumber: integer('attempt_number').notNull(),
   dataVersionId: uuid('data_version_id').references(() => testDataVersions.id),
+  durationMs: bigint('duration_ms', { mode: 'bigint' }),
   status: text('status').notNull().default('running'),
   startedAt: date('started_at').notNull().default(statementTime),
   finishedAt: date('finished_at'),
@@ -218,6 +228,7 @@ export const documentRequests = appSchema.table('document_requests', {
   sourceReference: text('source_reference').notNull(),
   mode: text('mode').notNull().default('fetch-only'),
   payloadArtifactId: uuid('payload_artifact_id').references(() => artifacts.id),
+  payloadHash: text('payload_hash'),
   correlationId: text('correlation_id'),
   status: text('status').notNull().default('pending'),
   requestedAt: date('requested_at').notNull().default(statementTime),

@@ -45,8 +45,8 @@ const server = createServer(
     documents,
     runs,
     db ? createMvpStore(db.database) : undefined,
-    local && process.env.ARTIFACT_STORAGE_DIR
-      ? createLocalArtifactStorage(process.env.ARTIFACT_STORAGE_DIR)
+    local && config.ARTIFACT_STORAGE_DIR
+      ? createLocalArtifactStorage(config.ARTIFACT_STORAGE_DIR)
       : undefined,
   ),
 );

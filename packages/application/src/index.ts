@@ -120,3 +120,18 @@ export {
   type SubmitRun,
   type RunService,
 } from './run-service.js';
+
+export type {
+  ArtifactKind,
+  ArtifactStoragePort,
+  OrphanCleanupOptions,
+  OrphanCleanupResult,
+  StoredArtifact,
+} from './artifact-storage.js';
+
+export type {
+  CatalogStore,
+  ProjectTreeNode,
+  ProjectTreeNodeType,
+  ResolvedTag,
+} from './catalog-service.js';

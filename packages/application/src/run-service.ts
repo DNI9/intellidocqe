@@ -5,11 +5,15 @@ export interface SubmitRun {
   source: { type: 'local'; documentId: string };
   comparisonOptions: { ignoreWhitespace: boolean };
   timeoutSeconds: number;
+  scenarioAttemptId?: string | undefined;
+  documentRequestId?: string | undefined;
 }
 export interface StoredRun extends ComparisonRun {
   sourceType: string;
   idempotencyKey: string | null;
   requestHash: string | null;
+  scenarioAttemptId: string | null;
+  documentRequestId: string | null;
 }
 export interface RunPage {
   items: StoredRun[];
@@ -25,6 +29,8 @@ export interface RunStore {
     deadlineAt: Date;
     idempotencyKey: string | null;
     requestHash: string | null;
+    scenarioAttemptId: string | null;
+    documentRequestId: string | null;
   }): Promise<{ run: StoredRun; reused: boolean } | null>;
   get(id: string): Promise<StoredRun | null>;
   list(filter: {
@@ -34,7 +40,12 @@ export interface RunStore {
   }): Promise<RunPage>;
 }
 export class RunError extends Error {
-  constructor(readonly code: 'BASELINE_NOT_FOUND' | 'IDEMPOTENCY_CONFLICT') {
+  constructor(
+    readonly code:
+      | 'BASELINE_NOT_FOUND'
+      | 'IDEMPOTENCY_CONFLICT'
+      | 'INVALID_LINK',
+  ) {
     super(code);
   }
 }
@@ -44,6 +55,11 @@ export function createRunService(
 ) {
   return {
     async submit(input: SubmitRun, key: string | null) {
+      const scenarioAttemptId = input.scenarioAttemptId ?? null;
+      const documentRequestId = input.documentRequestId ?? null;
+      if (documentRequestId !== null && scenarioAttemptId === null) {
+        throw new RunError('INVALID_LINK');
+      }
       const result = await store.create({
         id: deps.newId(),
         baselineVersionId: input.baselineVersionId,
@@ -55,6 +71,8 @@ export function createRunService(
         ),
         idempotencyKey: key,
         requestHash: key === null ? null : deps.hash(input),
+        scenarioAttemptId,
+        documentRequestId,
       });
       if (!result) throw new RunError('BASELINE_NOT_FOUND');
       if (result.reused && result.run.requestHash !== deps.hash(input)) {

@@ -33,3 +33,27 @@ it('validates the shutdown deadline only for the API', () => {
     loadWorkerConfig({ SHUTDOWN_TIMEOUT_MS: 'invalid' }),
   ).not.toHaveProperty('SHUTDOWN_TIMEOUT_MS');
 });
+
+it('restricts local artifact storage to non-production loopback mode', () => {
+  expect(
+    loadApiConfig({
+      NODE_ENV: 'development',
+      HOST: '127.0.0.1',
+      ARTIFACT_STORAGE_DIR: './artifacts',
+    }).ARTIFACT_STORAGE_DIR,
+  ).toBe('./artifacts');
+  expect(() =>
+    loadApiConfig({
+      NODE_ENV: 'production',
+      HOST: '127.0.0.1',
+      ARTIFACT_STORAGE_DIR: './artifacts',
+    }),
+  ).toThrow();
+  expect(() =>
+    loadApiConfig({
+      NODE_ENV: 'development',
+      HOST: '0.0.0.0',
+      ARTIFACT_STORAGE_DIR: './artifacts',
+    }),
+  ).toThrow('loopback HOST');
+});

@@ -1,12 +1,12 @@
 # IntelliDocQE MVP Development Guide
 
-**Source:** latest uploaded backend-current.zip.txt, 15 Dec 2026. **Status:** Planning; all new phases pending.
+**Source:** repository state after Phase 1–4 completion. **Status:** Phases 1–4 complete (loopback-only local-dev scope); Phases 5–10 pending.
 
 ## MVP objective
 
 Cucumber scenario with test data → Project/LOB/Transaction/Feature/Test Case → document request → local PDF retrieval → compare with approved golden PDF → persist verdict, logs, evidence and history → React dashboard.
 
-**Existing:** Node 26/TypeScript ESM workspaces, Express API, idle worker, PostgreSQL/Drizzle `0000_database_foundation.sql` and `0001_run_api.sql`, artifacts/baselines/baseline_versions/comparison_runs, comparison-run API, local PDF connector. Artifact storage, PDF engine, jobs and security are not complete. Preserve this work.
+**Existing:** Node 22+ / TypeScript ESM workspaces (`.nvmrc` pinned to `26.13.1`, `engine-strict` removed), Express API, idle worker, PostgreSQL/Drizzle migrations `0000`–`0006`, catalog/history/document/evidence APIs, comparison-run API with optional Phase 3 links, local PDF connector, and hardened `LocalArtifactStorage`. Worker orchestration, PDF engine, Cucumber adapter, reporting, and auth/frontend remain pending. Preserve this work.
 
 **MVP:** Single-client deployment, local PDF source, local immutable artifact storage, PostgreSQL worker, deterministic basic PDF comparison, Cucumber adapter, execution dashboard and authentication before network access. **Defer:** Direct SmartCOMM generation, cloud/SFTP connectors, OCR, advanced visual diff and multi-tenancy.
 
@@ -42,42 +42,42 @@ Cucumber scenario with test data → Project/LOB/Transaction/Feature/Test Case �
 
 **Depends:** 0. **Workspaces:** persistence, application, API.
 
-- [ ] Add `projects`, `project_node_types`/rules, `project_nodes`, `test_cases`, `automation_bindings`.
-- [ ] Enforce stable keys, unique siblings, same-project parent, no cycles and archive-not-delete.
-- [ ] Implement project-tree and test-case create/get/list APIs, Cucumber tag binding.
-- [ ] Test duplicates, cycles, cross-project links, archived nodes and tag resolution.
-      **Done:** Test case appears in correct hierarchy and resolves by tag. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Add `projects`, `project_node_types`/rules, `project_nodes`, `test_cases`, `automation_bindings`.
+- [x] Enforce stable keys, unique siblings, same-project parent, no cycles and archive-not-delete.
+- [x] Implement project-tree and test-case create/get/list APIs, Cucumber tag binding.
+- [x] Test duplicates, cycles, cross-project links, archived nodes and tag resolution.
+      **Done:** Test case appears in correct hierarchy and resolves by tag. **Commit/evidence:** `0002_project_catalog.sql`, `0006_phase1_to_4_hardening.sql`, `mvp-routes.test.ts`, `phases-1-to-4.integration.mjs` **Blockers:** None (production auth deferred to Phase 9)
 
 ## Phase 2: Execution history and test data
 
 **Depends:** 1. **Workspaces:** persistence, application, API.
 
-- [ ] Add `execution_batches`, `scenario_runs`, `scenario_attempts`, `step_results`, `test_data_sets`, `test_data_versions`.
-- [ ] Pin project, test case, environment, CI ID, Git SHA, tags, example row and immutable data version/reference.
-- [ ] Implement lifecycle/step ingestion, idempotency and cursor history APIs.
-- [ ] Test parallel scenarios, Scenario Outline examples, duplicate/out-of-order events, retries and interruptions.
-      **Done:** Batch with retries retains every attempt and step. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Add `execution_batches`, `scenario_runs`, `scenario_attempts`, `step_results`, `test_data_sets`, `test_data_versions`.
+- [x] Pin project, test case, environment, CI ID, Git SHA, tags, example row and immutable data version/reference.
+- [x] Implement lifecycle/step ingestion, idempotency and cursor history APIs.
+- [x] Test parallel scenarios, Scenario Outline examples, duplicate/out-of-order events, retries and interruptions.
+      **Done:** Batch with retries retains every attempt and step. **Commit/evidence:** `0003_execution_history.sql`, `0006_phase1_to_4_hardening.sql`, `mvp-routes.test.ts`, `phases-1-to-4.integration.mjs` **Blockers:** None (production auth deferred to Phase 9)
 
 ## Phase 3: Document requests and comparison links
 
 **Depends:** 2. **Workspaces:** persistence, application, API.
 
-- [ ] Add `document_requests` with attempt FK, document type, source, mode (`fetch_only` first), correlation ID, payload reference/hash, status/deadline.
-- [ ] Add nullable `document_request_id` and `scenario_attempt_id` to existing `comparison_runs` without breaking legacy rows.
-- [ ] Add explicit `baseline_assignments` if needed; reject ambiguity and pin approved revision.
-- [ ] Extend submission API transactionally, preserving existing create/get/list and idempotency.
-- [ ] Test multiple PDFs per scenario, missing/ambiguous baselines, duplicates and legacy compatibility.
-      **Done:** One attempt has two document requests and separate comparisons. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Add `document_requests` with attempt FK, document type, source, mode (`fetch-only` first), correlation ID, payload reference/hash, status/deadline.
+- [x] Add nullable `document_request_id` and `scenario_attempt_id` to existing `comparison_runs` without breaking legacy rows.
+- [ ] Add explicit `baseline_assignments` if needed; reject ambiguity and pin approved revision. (Explicit `baseline_version_id` used per D08.)
+- [x] Extend submission API transactionally, preserving existing create/get/list and idempotency.
+- [x] Test multiple PDFs per scenario, missing/ambiguous baselines, duplicates and legacy compatibility.
+      **Done:** One attempt has two document requests and separate comparisons. **Commit/evidence:** `0004_document_links.sql`, `0006_phase1_to_4_hardening.sql`, `run-service.test.mjs`, `run-routes.test.ts`, `phases-1-to-4.integration.mjs` **Blockers:** None (`baseline_assignments` intentionally deferred per D08)
 
 ## Phase 4: Immutable artifact storage and evidence
 
 **Depends:** 3. **Workspaces:** artifact-storage, application, persistence.
 
-- [ ] Implement `LocalArtifactStorage` behind application port with content-hash/versioned keys, SHA-256, byte size and atomic write/rename.
-- [ ] Reuse `artifacts`; add `evidence_links` with owner and purpose (PDF, report, screenshot, log).
-- [ ] Handle identical retries, conflicting content, orphan cleanup and crash after file write before DB commit.
-- [ ] Test concurrent writes, read-after-restart, hashes, path traversal, Windows/Linux behavior and missing files.
-      **Done:** PDF survives restart, verifies by hash and links to the correct run. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Implement `LocalArtifactStorage` behind application port with content-hash/versioned keys, SHA-256, byte size and atomic write/rename.
+- [x] Reuse `artifacts`; add `evidence_links` with owner and purpose (PDF, report, screenshot, log).
+- [x] Handle identical retries, conflicting content, orphan cleanup and crash after file write before DB commit.
+- [x] Test concurrent writes, read-after-restart, hashes, path traversal, Windows/Linux behavior and missing files.
+      **Done:** PDF survives restart, verifies by hash and links to the correct run. **Commit/evidence:** `0005_evidence_links.sql`, `0006_phase1_to_4_hardening.sql`, `local-storage.test.ts`, `mvp-routes.test.ts`, `phases-1-to-4.integration.mjs` **Blockers:** None (production auth deferred to Phase 9)
 
 ## Phase 5: PostgreSQL worker orchestration
 
@@ -143,19 +143,19 @@ Cucumber scenario with test data → Project/LOB/Transaction/Feature/Test Case �
 
 ## Phase tracker
 
-| Phase | Deliverable               | Status                                                        | Commit/PR |
-| ----- | ------------------------- | ------------------------------------------------------------- | --------- |
-| 0     | Baseline and ERD          | In progress: documents drafted; approval/local checks pending |           |
-| 1     | Hierarchy/catalog         | Not started                                                   |           |
-| 2     | Execution history/data    | Not started                                                   |           |
-| 3     | Document/comparison links | Not started                                                   |           |
-| 4     | Artifact storage          | Not started                                                   |           |
-| 5     | Worker orchestration      | Not started                                                   |           |
-| 6     | PDF comparison            | Not started                                                   |           |
-| 7     | Cucumber adapter          | Not started                                                   |           |
-| 8     | Reporting APIs            | Not started                                                   |           |
-| 9     | Frontend/security         | Not started                                                   |           |
-| 10    | MVP validation            | Not started                                                   |           |
+| Phase | Deliverable               | Status                                                              | Commit/PR |
+| ----- | ------------------------- | ------------------------------------------------------------------- | --------- |
+| 0     | Baseline and ERD          | In progress: documents drafted; local DB checks verified            |           |
+| 1     | Hierarchy/catalog         | Complete (local-dev scope; auth deferred to Phase 9)                |           |
+| 2     | Execution history/data    | Complete (local-dev scope; auth deferred to Phase 9)                |           |
+| 3     | Document/comparison links | Complete (local-dev scope; `baseline_assignments` deferred per D08) |           |
+| 4     | Artifact storage          | Complete (local-dev scope; auth deferred to Phase 9)                |           |
+| 5     | Worker orchestration      | Not started                                                         |           |
+| 6     | PDF comparison            | Not started                                                         |           |
+| 7     | Cucumber adapter          | Not started                                                         |           |
+| 8     | Reporting APIs            | Not started                                                         |           |
+| 9     | Frontend/security         | Not started                                                         |           |
+| 10    | MVP validation            | Not started                                                         |           |
 
 ## Agent handoff template
 

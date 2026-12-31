@@ -1,4 +1,5 @@
 import type {
+  ArtifactStoragePort,
   DocumentAcquisitionService,
   RunService,
 } from '@intellidocqe/application';
@@ -12,7 +13,6 @@ import { randomUUID } from 'node:crypto';
 import { createRunRouter } from './run-routes.js';
 import { createMvpRouter } from './mvp-routes.js';
 import type { MvpStore } from '@intellidocqe/persistence';
-import type { createLocalArtifactStorage } from '@intellidocqe/artifact-storage';
 
 export const errorHandler: ErrorRequestHandler = (
   error: unknown,
@@ -48,7 +48,7 @@ export function createApp(
   documents?: DocumentAcquisitionService,
   runs?: RunService,
   mvp?: MvpStore,
-  storage?: ReturnType<typeof createLocalArtifactStorage>,
+  storage?: ArtifactStoragePort,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -78,7 +78,14 @@ export function createApp(
 
   app.use(helmet());
   app.use(cors({ origin: config.CORS_ORIGINS, credentials: false }));
-  app.use(express.json({ limit: '1mb', strict: true }));
+  const jsonParser = express.json({ limit: '1mb', strict: true });
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/v1/mvp/evidence-upload/')) {
+      next();
+      return;
+    }
+    jsonParser(req, res, next);
+  });
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
   });

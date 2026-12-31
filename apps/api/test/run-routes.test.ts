@@ -3,7 +3,11 @@ import { once } from 'node:events';
 import { afterEach, expect, it } from 'vitest';
 import { loadApiConfig } from '@intellidocqe/config';
 import { createLogger } from '@intellidocqe/observability';
-import type { RunService, StoredRun } from '@intellidocqe/application';
+import {
+  RunError,
+  type RunService,
+  type StoredRun,
+} from '@intellidocqe/application';
 import { createApp } from '../src/app.js';
 
 const id = '22222222-2222-4222-8222-222222222222';
@@ -28,10 +32,22 @@ const run: StoredRun = {
   finishedAt: null,
   idempotencyKey: null,
   requestHash: null,
+  scenarioAttemptId: null,
+  documentRequestId: null,
 };
 const service: RunService = {
-  async submit() {
-    return { run, reused: false };
+  async submit(input) {
+    if (input.documentRequestId && !input.scenarioAttemptId) {
+      throw new RunError('INVALID_LINK');
+    }
+    return {
+      run: {
+        ...run,
+        scenarioAttemptId: input.scenarioAttemptId ?? null,
+        documentRequestId: input.documentRequestId ?? null,
+      },
+      reused: false,
+    };
   },
   async get() {
     return run;
@@ -86,8 +102,38 @@ it('validates requests, creates and lists runs', async () => {
   });
   expect(created.status).toBe(201);
   const createdJson: unknown = await created.json();
-  expect(createdJson).toMatchObject({ id, status: 'queued' });
+  expect(createdJson).toMatchObject({
+    id,
+    status: 'queued',
+    scenarioAttemptId: null,
+    documentRequestId: null,
+  });
   expect(created.headers.get('location')).toBe(`/api/v1/comparison-runs/${id}`);
+  const attemptId = '33333333-3333-4333-8333-333333333333';
+  const requestId = '44444444-4444-4444-8444-444444444444';
+  expect(
+    (
+      await fetch(url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ...body, documentRequestId: requestId }),
+      })
+    ).status,
+  ).toBe(422);
+  const linked = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      ...body,
+      scenarioAttemptId: attemptId,
+      documentRequestId: requestId,
+    }),
+  });
+  expect(linked.status).toBe(201);
+  expect(await linked.json()).toMatchObject({
+    scenarioAttemptId: attemptId,
+    documentRequestId: requestId,
+  });
   expect((await fetch(`${url}/${id}`)).status).toBe(200);
   const page = await fetch(`${url}?status=queued&limit=10`);
   expect(page.status).toBe(200);

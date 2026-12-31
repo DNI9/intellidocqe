@@ -5,6 +5,9 @@ export { createRunStore } from './repositories.js';
 export {
   createMvpStore,
   mvpResources,
+  type EvidenceOwner,
+  type FinishResult,
+  type MvpListFilter,
   type MvpResource,
   type MvpStore,
 } from './mvp-store.js';

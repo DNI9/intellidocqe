@@ -12,10 +12,13 @@ Start the API with `npm run dev:api`. No token or feature flag is needed.
 
 - `POST /api/v1/comparison-runs`: JSON `{ "baselineVersionId": "UUID", "source":
 { "type": "local", "documentId": "invoice-001" }, "comparisonOptions":
-{ "ignoreWhitespace": false }, "timeoutSeconds": 300 }`. Returns 201 with
-  `Location`, or 404 for an unknown baseline revision. Optional
-  `Idempotency-Key` (8–128 URL-safe characters) returns 200 on identical retries
-  and 409 when reused for different input.
+{ "ignoreWhitespace": false }, "timeoutSeconds": 300 }` (plus optional
+  `"scenarioAttemptId"` and `"documentRequestId"` UUIDs to link a Phase 3
+  document request; `documentRequestId` requires its matching
+  `scenarioAttemptId`, otherwise 422). Returns 201 with `Location`, or 404 for
+  an unknown baseline revision. Optional `Idempotency-Key` (8–128 URL-safe
+  characters) returns 200 on identical retries and 409 when reused for
+  different input.
 - `GET /api/v1/comparison-runs/:runId`: 200 or 404.
 - `GET /api/v1/comparison-runs?status=queued&limit=20&cursor=...`: descending
   cursor pagination. Pass back the opaque `nextCursor` from the previous page.

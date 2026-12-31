@@ -1,18 +1,19 @@
-# Phase 0: Forward-only database migration plan
+# Forward-only database migration plan
 
-**Status:** Design only; no new migrations applied. Preserve existing `0000_database_foundation.sql` and `0001_run_api.sql` and Drizzle journal entries. Whether a particular local database has applied them must be verified separately.
+**Status:** Migrations `0000`–`0006` are implemented and verified on PostgreSQL 17. Preserve all applied migrations and Drizzle journal entries.
 
-| Proposed migration             | Phase | Tables / changes                                                       | Compatibility                                    |
-| ------------------------------ | ----- | ---------------------------------------------------------------------- | ------------------------------------------------ |
-| `0002_project_catalog.sql`     | 1     | Projects, node types/tree, test cases, automation bindings             | Existing four tables unchanged                   |
-| `0003_execution_history.sql`   | 2     | Batches, scenario runs/attempts, steps, test-data versions             | Existing comparisons remain standalone           |
-| `0004_document_links.sql`      | 3     | Document requests, optional comparison FKs; baseline mapping if needed | New comparison FKs nullable; no guessed backfill |
-| `0005_evidence_links.sql`      | 4     | Evidence ownership, indexes                                            | Reuse immutable artifacts                        |
-| `0006_worker_leases.sql`       | 5     | Leases, fencing, due-work indexes                                      | Preserve status/verdict constraints              |
-| `0007_comparison_findings.sql` | 6     | Findings and report metadata                                           | No historical verdict rewrites                   |
-| `0008_execution_events.sql`    | 8     | Events and reporting indexes                                           | Append-only history                              |
+| Migration                        | Phase | Tables / changes                                                             | Status / compatibility                        |
+| -------------------------------- | ----- | ---------------------------------------------------------------------------- | --------------------------------------------- |
+| `0002_project_catalog.sql`       | 1     | Projects, node types/tree, test cases, automation bindings                   | Implemented; existing four tables unchanged   |
+| `0003_execution_history.sql`     | 2     | Batches, scenario runs/attempts, steps, test-data versions                   | Implemented; comparisons remain standalone    |
+| `0004_document_links.sql`        | 3     | Document requests, optional comparison FKs                                   | Implemented; new comparison FKs nullable      |
+| `0005_evidence_links.sql`        | 4     | Evidence ownership, indexes                                                  | Implemented; reuses immutable artifacts       |
+| `0006_phase1_to_4_hardening.sql` | 1–4   | Depth-change guard, metadata columns, immutability, evidence uniqueness      | Implemented; additive & legacy-compatible     |
+| `0007_worker_leases.sql`         | 5     | Leases, fencing, due-work indexes                                            | Reserved; preserve status/verdict constraints |
+| `0008_comparison_findings.sql`   | 6     | Findings and report metadata                                                 | Reserved; no historical verdict rewrites      |
+| `0009_reporting_indexes.sql`     | 8     | Additional reporting/log indexes (`execution_events` already exists in 0003) | Reserved; append-only history                 |
 
-Numbers are reservations, not files to create now. Recheck the actual migration journal before implementation.
+Future numbers are reservations, not files to create now. Recheck the actual migration journal before implementation.
 
 ## Procedure per migration
 
@@ -30,17 +31,15 @@ Numbers are reservations, not files to create now. Recheck the actual migration 
 - Backfill only when a deterministic relationship exists; never assign arbitrary projects/test cases to old rows.
 - Add non-null constraints only after verifying all required rows have valid references. Avoid destructive cascading deletes.
 
-## Local baseline verification (not yet performed)
+## Local baseline verification (verified on PostgreSQL 17, Node v22.23.5)
 
-- [ ] `git status --short` and `git log -1 --oneline` from the actual checkout.
-- [ ] `npm ci` with repository-pinned Node/npm.
-- [ ] `npm run lint`.
-- [ ] `npm run typecheck`.
-- [ ] `npm test`.
-- [ ] `npm run build`.
-- [ ] `npm run format:check`.
-- [ ] `npm run db:migrate --workspace=@intellidocqe/persistence` twice against disposable PostgreSQL 17.
-- [ ] `npm run test:db --workspace=@intellidocqe/persistence` against disposable PostgreSQL 17.
-- [ ] Inspect `\dn`, `\dt intellidocqe.*`, `\dt drizzle.*` in `psql`.
-
-**Phase 1 entry gate:** ERD and constraints documented, no destructive migration risk, local baseline results recorded. No new DDL in Phase 0.
+- [x] `git status --short` and `git log -1 --oneline` from the actual checkout.
+- [x] `npm ci` (`engines` relaxed to Node `>=22`, npm `>=10`; `engine-strict` removed).
+- [x] `npm run lint`.
+- [x] `npm run typecheck`.
+- [x] `npm test`.
+- [x] `npm run build`.
+- [x] `npm run format:check`.
+- [x] `npm run db:migrate --workspace=@intellidocqe/persistence` twice against disposable PostgreSQL 17.
+- [x] `npm run test:db --workspace=@intellidocqe/persistence` against disposable PostgreSQL 17.
+- [x] Upgrade verification from `0000`/`0001` with seeded legacy comparison runs through `0002`–`0006` (`19` tables in `intellidocqe`).

@@ -18,6 +18,8 @@ const request = z.strictObject({
   }),
   comparisonOptions: z.strictObject({ ignoreWhitespace: z.boolean() }),
   timeoutSeconds: z.number().int().min(10).max(3600),
+  scenarioAttemptId: uuid.optional(),
+  documentRequestId: uuid.optional(),
 });
 const query = z.strictObject({
   status: z
@@ -27,17 +29,24 @@ const query = z.strictObject({
   cursor: z.string().max(512).optional(),
 });
 export function hashRun(input: SubmitRun): string {
-  return createHash('sha256')
-    .update(
-      JSON.stringify([
-        input.baselineVersionId.toLowerCase(),
-        input.source.type,
-        input.source.documentId,
-        input.comparisonOptions.ignoreWhitespace,
-        input.timeoutSeconds,
-      ]),
-    )
-    .digest('hex');
+  const parts: Array<string | boolean | number> = [
+    input.baselineVersionId.toLowerCase(),
+    input.source.type,
+    input.source.documentId,
+    input.comparisonOptions.ignoreWhitespace,
+    input.timeoutSeconds,
+  ];
+  // Preserve legacy request hashes when no Phase 3 links are provided.
+  if (
+    input.scenarioAttemptId !== undefined ||
+    input.documentRequestId !== undefined
+  ) {
+    parts.push(
+      input.scenarioAttemptId?.toLowerCase() ?? '',
+      input.documentRequestId?.toLowerCase() ?? '',
+    );
+  }
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 function present(run: StoredRun) {
   return {
@@ -45,6 +54,8 @@ function present(run: StoredRun) {
     baselineVersionId: run.baselineVersionId,
     source: { type: run.sourceType, documentId: run.sourceReference },
     comparisonOptions: run.settings,
+    scenarioAttemptId: run.scenarioAttemptId,
+    documentRequestId: run.documentRequestId,
     status: run.status,
     verdict: run.verdict,
     failureCode: run.failureCode,
@@ -71,9 +82,13 @@ export function createRunRouter(service: RunService) {
       res.status(result.reused ? 200 : 201).json(present(result.run));
     } catch (error) {
       if (error instanceof RunError) {
-        res
-          .status(error.code === 'BASELINE_NOT_FOUND' ? 404 : 409)
-          .json({ code: error.code });
+        const status =
+          error.code === 'BASELINE_NOT_FOUND'
+            ? 404
+            : error.code === 'INVALID_LINK'
+              ? 422
+              : 409;
+        res.status(status).json({ code: error.code });
         return;
       }
       res.status(500).json({ code: 'INTERNAL_ERROR' });

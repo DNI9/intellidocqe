@@ -29,6 +29,7 @@ const api = common.extend({
   DOCUMENT_SOURCE: z.enum(['local']).default('local'),
   LOCAL_DOCUMENT_DIR: z.string().min(1).default('./local-documents'),
   MAX_DOCUMENT_SIZE_MB: z.coerce.number().int().min(1).max(100).default(10),
+  ARTIFACT_STORAGE_DIR: z.string().min(1).optional(),
   CORS_ORIGINS: z
     .string()
     .default('')
@@ -70,6 +71,16 @@ export function loadApiConfig(env: NodeJS.ProcessEnv = process.env): ApiConfig {
     }
     if (!['127.0.0.1', '::1', 'localhost'].includes(config.HOST)) {
       throw new Error('Local document API requires a loopback HOST');
+    }
+  }
+  if (config.ARTIFACT_STORAGE_DIR !== undefined) {
+    if (config.NODE_ENV === 'production') {
+      throw new Error(
+        'Local artifact storage cannot be enabled in production without authenticated storage',
+      );
+    }
+    if (!['127.0.0.1', '::1', 'localhost'].includes(config.HOST)) {
+      throw new Error('Local artifact storage requires a loopback HOST');
     }
   }
   return config;

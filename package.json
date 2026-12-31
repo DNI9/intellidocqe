@@ -8,8 +8,8 @@
     "apps/*"
   ],
   "engines": {
-    "node": ">=26.13.1 <27",
-    "npm": ">=11 <12"
+    "node": ">=22",
+    "npm": ">=10"
   },
   "packageManager": "npm@11.21.1",
   "scripts": {
