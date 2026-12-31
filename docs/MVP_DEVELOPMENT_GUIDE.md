@@ -1,12 +1,12 @@
 # IntelliDocQE MVP Development Guide
 
-**Source:** repository state after Phase 5–6 completion. **Status:** Phases 1–6 complete (loopback-only local-dev scope); Phases 7–10 pending.
+**Source:** repository state after Phase 7–8 implementation. **Status:** Phases 1–8 complete (loopback-only local-dev scope); Phases 9–10 pending.
 
 ## MVP objective
 
 External automation scenario (e.g., Cucumber) with test data → Project/LOB/Transaction/Feature/Test Case → document request → local PDF retrieval → compare with approved golden PDF → persist verdict, logs, evidence and history → React dashboard.
 
-**Existing:** Node 22+ / TypeScript ESM workspaces (`.nvmrc` pinned to `26.13.1`, `engine-strict` removed), Express API, active PostgreSQL-leased worker, migrations `0000`–`0008`, catalog/history/document/evidence APIs, comparison-run API with optional Phase 3 links, local PDF connector, hardened `LocalArtifactStorage`, and deterministic `pdfjs-dist` PDF comparator with immutable `comparison_findings`. Backend-only ingestion contracts (`packages/contracts`), reporting APIs, and auth/frontend remain pending. Preserve this work.
+**Existing:** Node 22+ / TypeScript ESM workspaces (`.nvmrc` pinned to `26.13.1`, `engine-strict` removed), Express API, active PostgreSQL-leased worker, migrations `0000`–`0009`, shared `@intellidocqe/contracts` v1 Zod schemas, catalog/history/document/evidence APIs, comparison-run API with optional Phase 3 links, reporting/evidence APIs (`/api/v1/reports`), local PDF connector, hardened `LocalArtifactStorage`, and deterministic `pdfjs-dist` PDF comparator with immutable `comparison_findings`. Auth/frontend (Phase 9) and release validation (Phase 10) remain pending. Preserve this work.
 
 **MVP:** Single-client deployment, local PDF source, local immutable artifact storage, PostgreSQL worker, deterministic basic PDF comparison, framework-agnostic ingestion contracts/APIs (**no Cucumber framework code in this backend**), execution dashboard and authentication before network access. **Defer:** Direct SmartCOMM generation, cloud/SFTP connectors, OCR, advanced visual diff and multi-tenancy.
 
@@ -107,23 +107,23 @@ External automation scenario (e.g., Cucumber) with test data → Project/LOB/Tra
 
 > **Scope boundary:** This repository is the sole backend. Do **not** add Cucumber runner code, feature files, step definitions, hooks, or Cucumber runtime dependencies here. Actual Cucumber hooks/plugins live in the external automation repository and integrate over HTTP.
 
-- [ ] Define versioned, framework-agnostic ingestion/comparison/event schemas in `packages/contracts` and HTTP integration docs (using stable external tags such as `@qe_case_...` and structured events).
-- [ ] Verify and harden endpoints for batch start/finish, scenario/attempt start/finish, step results, document requests, and linked comparison submission/polling.
-- [ ] Enforce non-blocking per-test completion: each `scenario_attempt` may be marked `passed` immediately after its automation steps succeed and its comparison is queued — without waiting for the entire batch or background PDF comparison to finish. Background worker updates only `comparison_runs`, `document_requests`, and `comparison_findings`.
-- [ ] Pass correlation ID, environment, CI ID, Git revision and immutable data reference; never log generation secrets.
-- [ ] Test Scenario Outline example keys, parallel runs, duplicate/retried events, retries, interrupted batches, and independent per-attempt completion while the batch remains `running`.
-      **Done:** External automation clients have stable, versioned HTTP contracts to report a linked batch → attempt (`passed` immediately) → document request → queued comparison without blocking on the batch. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Define versioned, framework-agnostic ingestion/comparison/event schemas in `packages/contracts` and HTTP integration docs (using stable external tags such as `@qe_case_...` and structured events).
+- [x] Verify and harden endpoints for batch start/finish, scenario/attempt start/finish, step results, document requests, and linked comparison submission/polling.
+- [x] Enforce non-blocking per-test completion: each `scenario_attempt` may be marked `passed` immediately after its automation steps succeed and its comparison is queued — without waiting for the entire batch or background PDF comparison to finish. Background worker updates only `comparison_runs`, `document_requests`, and `comparison_findings`.
+- [x] Pass correlation ID, environment, CI ID, Git revision and immutable data reference; never log generation secrets.
+- [x] Test Scenario Outline example keys, parallel runs, duplicate/retried events, retries, interrupted batches, and independent per-attempt completion while the batch remains `running`.
+      **Done:** External automation clients have stable, versioned HTTP contracts to report a linked batch → attempt (`passed` immediately) → document request → queued comparison without blocking on the batch. **Commit/evidence:** Phase 7–8 commit (`packages/contracts`, `docs/automation-ingestion-api.md`, `apps/api/src/mvp-routes.ts`, `apps/api/src/run-routes.ts`, `contracts.test.ts`, `phases-7-to-8.integration.mjs`) **Blockers:** None (production auth deferred to Phase 9)
 
 ## Phase 8: Reporting and evidence APIs
 
 **Depends:** 2–7. **Workspaces:** persistence, application, API.
 
-- [ ] Add searchable log/evidence metadata APIs and reporting indexes (`0009_reporting_indexes.sql`; `execution_events` already exists in `0003`); keep large files external.
-- [ ] Implement hierarchy summaries, scenario history, run details, step results, findings and evidence downloads.
-- [ ] Add project/node/test/status/environment/date filters and stable pagination.
-- [ ] Expose **live, unmerged status** per attempt immediately while batches are still running (`automationStatus`, `comparisonStatus`, `comparisonVerdict`) so the dashboard always displays the actual state (e.g., `passed` + `queued`/`waiting`/`running` → `completed (match|mismatch)` / `failed` / `timed_out`) without mixing verdict and execution status.
-- [ ] Define/test totals, pass/fail/blocked, latest/past run and comparison match rate without overwriting `scenario_attempts.status` on a later PDF mismatch.
-      **Done:** APIs support hierarchy, history, run detail, logs, evidence panels and live status display from mockup. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Add searchable log/evidence metadata APIs and reporting indexes (`0009_reporting_indexes.sql`; `execution_events` already exists in `0003`); keep large files external.
+- [x] Implement hierarchy summaries, scenario history, run details, step results, findings and evidence downloads.
+- [x] Add project/node/test/status/environment/date filters and stable pagination.
+- [x] Expose **live, unmerged status** per attempt immediately while batches are still running (`automationStatus`, `comparisonStatus`, `comparisonVerdict`) so the dashboard always displays the actual state (e.g., `passed` + `queued`/`waiting`/`running` → `completed (match|mismatch)` / `failed` / `timed_out`) without mixing verdict and execution status.
+- [x] Define/test totals, pass/fail/blocked, latest/past run and comparison match rate without overwriting `scenario_attempts.status` on a later PDF mismatch.
+      **Done:** APIs support hierarchy, history, run detail, logs, evidence panels and live status display from mockup. **Commit/evidence:** Phase 7–8 commit (`0009_reporting_indexes.sql`, `packages/application/src/reporting.ts`, `packages/persistence/src/reporting-store.ts`, `apps/api/src/reporting-routes.ts`, `reporting-routes.test.ts`, `phases-7-to-8.integration.mjs`) **Blockers:** None (production auth deferred to Phase 9)
 
 ## Phase 9: Minimal frontend and security
 
@@ -149,19 +149,19 @@ External automation scenario (e.g., Cucumber) with test data → Project/LOB/Tra
 
 ## Phase tracker
 
-| Phase | Deliverable                            | Status                                                                  | Commit/PR |
-| ----- | -------------------------------------- | ----------------------------------------------------------------------- | --------- |
-| 0     | Baseline and ERD                       | Complete (local-dev); prod retention/security decisions open (Phase 9+) |           |
-| 1     | Hierarchy/catalog                      | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28` |
-| 2     | Execution history/data                 | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28` |
-| 3     | Document/comparison links              | Complete (local-dev scope; `baseline_assignments` deferred per D08)     | `23e8c28` |
-| 4     | Artifact storage                       | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28` |
-| 5     | Worker orchestration                   | Complete (PostgreSQL leases, fencing, recovery, document sync)          | `a9eca12` |
-| 6     | PDF comparison                         | Complete (`pdfjs-dist` comparator, findings, JSON report artifacts)     | `a9eca12` |
-| 7     | External ingestion contracts (backend) | Not started (no Cucumber runner/hook code in this repository)           |           |
-| 8     | Reporting APIs                         | Not started                                                             |           |
-| 9     | Frontend/security                      | Not started                                                             |           |
-| 10    | MVP validation                         | Not started                                                             |           |
+| Phase | Deliverable                            | Status                                                                  | Commit/PR        |
+| ----- | -------------------------------------- | ----------------------------------------------------------------------- | ---------------- |
+| 0     | Baseline and ERD                       | Complete (local-dev); prod retention/security decisions open (Phase 9+) |                  |
+| 1     | Hierarchy/catalog                      | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`        |
+| 2     | Execution history/data                 | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`        |
+| 3     | Document/comparison links              | Complete (local-dev scope; `baseline_assignments` deferred per D08)     | `23e8c28`        |
+| 4     | Artifact storage                       | Complete (local-dev scope; auth deferred to Phase 9)                    | `23e8c28`        |
+| 5     | Worker orchestration                   | Complete (PostgreSQL leases, fencing, recovery, document sync)          | `a9eca12`        |
+| 6     | PDF comparison                         | Complete (`pdfjs-dist` comparator, findings, JSON report artifacts)     | `a9eca12`        |
+| 7     | External ingestion contracts (backend) | Complete (local-dev scope; shared `v1` schemas, docs, non-blocking)     | Phase 7–8 commit |
+| 8     | Reporting APIs                         | Complete (local-dev scope; `0009` indexes, `/api/v1/reports` APIs)      | Phase 7–8 commit |
+| 9     | Frontend/security                      | Not started                                                             |                  |
+| 10    | MVP validation                         | Not started                                                             |                  |
 
 ## Agent handoff template
 

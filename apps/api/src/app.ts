@@ -1,6 +1,7 @@
 import type {
   ArtifactStoragePort,
   DocumentAcquisitionService,
+  ReportingStore,
   RunService,
 } from '@intellidocqe/application';
 import { DocumentError } from '@intellidocqe/application';
@@ -12,6 +13,7 @@ import helmet from 'helmet';
 import { randomUUID } from 'node:crypto';
 import { createRunRouter } from './run-routes.js';
 import { createMvpRouter } from './mvp-routes.js';
+import { createReportingRouter } from './reporting-routes.js';
 import type { MvpStore } from '@intellidocqe/persistence';
 
 export const errorHandler: ErrorRequestHandler = (
@@ -49,6 +51,7 @@ export function createApp(
   runs?: RunService,
   mvp?: MvpStore,
   storage?: ArtifactStoragePort,
+  reports?: ReportingStore,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -167,6 +170,13 @@ export function createApp(
     ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
   ) {
     app.use('/api/v1/mvp', createMvpRouter(mvp, storage));
+  }
+  if (
+    reports &&
+    config.NODE_ENV !== 'production' &&
+    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
+  ) {
+    app.use('/api/v1/reports', createReportingRouter(reports, mvp, storage));
   }
   app.use((_req, res) => {
     res

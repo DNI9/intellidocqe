@@ -148,3 +148,18 @@ export {
   type PdfComparatorPort,
   type TransitionOutcome,
 } from './comparison-jobs.js';
+
+export type {
+  AttemptDetail,
+  AttemptStatus,
+  AutomationCounts,
+  ComparisonCounts,
+  ComparisonDetail,
+  EventLogItem,
+  EvidenceMetadata,
+  LinkedComparisonSummary,
+  NodeSummary,
+  ProjectSummary,
+  ReportingStore,
+  ScenarioHistoryItem,
+} from './reporting.js';

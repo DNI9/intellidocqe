@@ -26,6 +26,9 @@
     },
     {
       "path": "../../packages/artifact-storage"
+    },
+    {
+      "path": "../../packages/contracts"
     }
   ]
 }

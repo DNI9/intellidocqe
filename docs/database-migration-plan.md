@@ -1,6 +1,6 @@
 # Forward-only database migration plan
 
-**Status:** Migrations `0000`–`0008` are implemented and verified on PostgreSQL 17. Preserve all applied migrations and Drizzle journal entries.
+**Status:** Migrations `0000`–`0009` are implemented and verified on PostgreSQL 17. Preserve all applied migrations and Drizzle journal entries.
 
 | Migration                        | Phase | Tables / changes                                                             | Status / compatibility                       |
 | -------------------------------- | ----- | ---------------------------------------------------------------------------- | -------------------------------------------- |
@@ -11,7 +11,7 @@
 | `0006_phase1_to_4_hardening.sql` | 1–4   | Depth-change guard, metadata columns, immutability, evidence uniqueness      | Implemented; additive & legacy-compatible    |
 | `0007_worker_leases.sql`         | 5     | Leases, fencing, due-work/stale-lease indexes                                | Implemented; preserves status/verdict checks |
 | `0008_comparison_findings.sql`   | 6     | Immutable findings table and report metadata index                           | Implemented; no historical verdict rewrites  |
-| `0009_reporting_indexes.sql`     | 8     | Additional reporting/log indexes (`execution_events` already exists in 0003) | Reserved; append-only history                |
+| `0009_reporting_indexes.sql`     | 8     | Additional reporting/log indexes (`execution_events` already exists in 0003) | Implemented; additive read-path indexes      |
 
 Future numbers are reservations, not files to create now. Recheck the actual migration journal before implementation.
 
@@ -42,4 +42,4 @@ Future numbers are reservations, not files to create now. Recheck the actual mig
 - [x] `npm run format:check`.
 - [x] `npm run db:migrate --workspace=@intellidocqe/persistence` twice against disposable PostgreSQL 17.
 - [x] `npm run test:db --workspace=@intellidocqe/persistence` against disposable PostgreSQL 17.
-- [x] Upgrade verification from `0000`/`0001` with seeded legacy comparison runs through `0002`–`0006`; `0007`–`0008` applied twice cleanly (`20` tables in `intellidocqe`).
+- [x] Upgrade verification from `0000`/`0001` with seeded legacy comparison runs through `0002`–`0006`; `0007`–`0009` applied twice cleanly (`20` tables in `intellidocqe`).

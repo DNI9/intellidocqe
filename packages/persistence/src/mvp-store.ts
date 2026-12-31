@@ -126,10 +126,7 @@ const replayDefaults: Record<ReplayResource, Record<string, unknown>> = {
 
 const jsonbColumns = new Set(['safe_metadata', 'tags']);
 
-const runningAttemptOnly = new Set<MvpResource>([
-  'step_results',
-  'execution_events',
-]);
+const runningAttemptOnly = new Set<MvpResource>(['step_results']);
 
 export type MvpResource = keyof typeof columns;
 export const mvpResources = Object.keys(columns) as MvpResource[];
@@ -596,9 +593,7 @@ export function createMvpStore(db: Database) {
           throw conflictError('Conflicting idempotent replay');
         }
         if (attemptRow['status'] !== 'running') {
-          throw stateConflictError(
-            'Cannot record step or event on terminal attempt',
-          );
+          throw stateConflictError('Cannot record step on terminal attempt');
         }
       }
 

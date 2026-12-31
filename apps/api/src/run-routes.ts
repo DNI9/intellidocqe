@@ -5,29 +5,16 @@ import type {
   RunStatus,
 } from '@intellidocqe/application';
 import { RunError } from '@intellidocqe/application';
+import {
+  comparisonRunListQuerySchema,
+  idempotencyKeySchema,
+  submitComparisonRunSchema,
+  uuidSchema,
+} from '@intellidocqe/contracts';
 import { createHash } from 'node:crypto';
 import { Router } from 'express';
-import { z } from 'zod';
+import { decodeTimeIdCursor } from './evidence-http.js';
 
-const uuid = z.uuid();
-const request = z.strictObject({
-  baselineVersionId: uuid,
-  source: z.strictObject({
-    type: z.literal('local'),
-    documentId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/),
-  }),
-  comparisonOptions: z.strictObject({ ignoreWhitespace: z.boolean() }),
-  timeoutSeconds: z.number().int().min(10).max(3600),
-  scenarioAttemptId: uuid.optional(),
-  documentRequestId: uuid.optional(),
-});
-const query = z.strictObject({
-  status: z
-    .enum(['queued', 'waiting', 'running', 'completed', 'failed', 'timed_out'])
-    .optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
-  cursor: z.string().max(512).optional(),
-});
 export function hashRun(input: SubmitRun): string {
   const parts: Array<string | boolean | number> = [
     input.baselineVersionId.toLowerCase(),
@@ -67,11 +54,11 @@ function present(run: StoredRun) {
 export function createRunRouter(service: RunService) {
   const router = Router();
   router.post('/', async (req, res) => {
-    const parsed = request.safeParse(req.body);
+    const parsed = submitComparisonRunSchema.safeParse(req.body);
     const key = req.get('Idempotency-Key');
     if (
       !parsed.success ||
-      (key !== undefined && !/^[A-Za-z0-9_-]{8,128}$/.test(key))
+      (key !== undefined && !idempotencyKeySchema.safeParse(key).success)
     ) {
       res.status(400).json({ code: 'INVALID_REQUEST' });
       return;
@@ -95,7 +82,7 @@ export function createRunRouter(service: RunService) {
     }
   });
   router.get('/:runId', async (req, res) => {
-    const id = uuid.safeParse(req.params['runId']);
+    const id = uuidSchema.safeParse(req.params['runId']);
     if (!id.success) {
       res.status(400).json({ code: 'INVALID_RUN_ID' });
       return;
@@ -112,31 +99,19 @@ export function createRunRouter(service: RunService) {
     }
   });
   router.get('/', async (req, res) => {
-    const parsed = query.safeParse(req.query);
+    const parsed = comparisonRunListQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       res.status(400).json({ code: 'INVALID_QUERY' });
       return;
     }
     let cursor: { createdAt: Date; id: string } | undefined;
     if (parsed.data.cursor) {
-      try {
-        const decoded: unknown = JSON.parse(
-          Buffer.from(parsed.data.cursor, 'base64url').toString(),
-        );
-        if (
-          !Array.isArray(decoded) ||
-          decoded.length !== 2 ||
-          typeof decoded[0] !== 'string' ||
-          !uuid.safeParse(decoded[1]).success
-        )
-          throw Error();
-        const createdAt = new Date(decoded[0]);
-        if (!Number.isFinite(createdAt.getTime())) throw Error();
-        cursor = { createdAt, id: decoded[1] as string };
-      } catch {
+      const decoded = decodeTimeIdCursor(parsed.data.cursor);
+      if (!decoded) {
         res.status(400).json({ code: 'INVALID_CURSOR' });
         return;
       }
+      cursor = { createdAt: decoded.time, id: decoded.id };
     }
     try {
       const filter: {

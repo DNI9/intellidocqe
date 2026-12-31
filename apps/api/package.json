@@ -27,8 +27,8 @@
     "cors": "2.8.6",
     "@intellidocqe/application": "0.0.0",
     "@intellidocqe/source-connectors": "0.0.0",
+    "@intellidocqe/contracts": "0.0.0",
     "@intellidocqe/persistence": "0.0.0",
-    "zod": "4.6.7",
     "@intellidocqe/artifact-storage": "0.0.0"
   },
   "devDependencies": {

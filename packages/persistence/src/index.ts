@@ -12,3 +12,4 @@ export {
   type MvpStore,
 } from './mvp-store.js';
 export { createComparisonJobStore } from './job-store.js';
+export { createReportingStore } from './reporting-store.js';

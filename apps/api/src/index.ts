@@ -3,6 +3,7 @@ import {
   openDatabase,
   createRunStore,
   createMvpStore,
+  createReportingStore,
 } from '@intellidocqe/persistence';
 import { hashRun } from './run-routes.js';
 import { randomUUID } from 'node:crypto';
@@ -38,16 +39,21 @@ const runs = db
       hash: hashRun,
     })
   : undefined;
+const mvpStore = db ? createMvpStore(db.database) : undefined;
+const artifactStorage =
+  local && config.ARTIFACT_STORAGE_DIR
+    ? createLocalArtifactStorage(config.ARTIFACT_STORAGE_DIR)
+    : undefined;
+const reportingStore = db ? createReportingStore(db.database) : undefined;
 const server = createServer(
   createApp(
     config,
     logger,
     documents,
     runs,
-    db ? createMvpStore(db.database) : undefined,
-    local && config.ARTIFACT_STORAGE_DIR
-      ? createLocalArtifactStorage(config.ARTIFACT_STORAGE_DIR)
-      : undefined,
+    mvpStore,
+    artifactStorage,
+    reportingStore,
   ),
 );
 

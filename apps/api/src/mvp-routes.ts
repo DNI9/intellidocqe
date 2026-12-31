@@ -1,7 +1,14 @@
-import type {
-  ArtifactKind,
-  ArtifactStoragePort,
-} from '@intellidocqe/application';
+import type { ArtifactStoragePort } from '@intellidocqe/application';
+import {
+  artifactKindSchema,
+  finishAttemptSchema,
+  finishBatchSchema,
+  historyQuerySchema,
+  mvpResourceSchemas,
+  resolveTagQuerySchema,
+  transitionDocumentRequestSchema,
+  uuidSchema,
+} from '@intellidocqe/contracts';
 import {
   mvpResources,
   type EvidenceOwner,
@@ -11,169 +18,11 @@ import {
 } from '@intellidocqe/persistence';
 import { Router, raw, type Response } from 'express';
 import { createHash, randomUUID } from 'node:crypto';
-import { z } from 'zod';
-
-const uuid = z.uuid();
-const key = z.string().min(1).max(128);
-const name = z.string().trim().min(1).max(200);
-const optionalUuid = uuid.nullable().optional();
-const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
-const artifactKindSchema = z.enum([
-  'pdf',
-  'report',
-  'screenshot',
-  'log',
-  'payload',
-  'other',
-]);
-
-const CONTENT_TYPE_BY_KIND: Record<ArtifactKind, string> = {
-  pdf: 'application/pdf',
-  report: 'application/json',
-  screenshot: 'image/png',
-  log: 'text/plain; charset=utf-8',
-  payload: 'application/octet-stream',
-  other: 'application/octet-stream',
-};
-
-const EXTENSION_BY_KIND: Record<ArtifactKind, string> = {
-  pdf: 'pdf',
-  report: 'json',
-  screenshot: 'png',
-  log: 'log',
-  payload: 'bin',
-  other: 'bin',
-};
-
-const fields: Record<MvpResource, z.ZodType> = {
-  projects: z.strictObject({ project_key: key, name }),
-  project_node_types: z.strictObject({
-    project_id: uuid,
-    type_key: key,
-    label: name,
-    depth: z.int().min(1).max(12),
-  }),
-  project_nodes: z.strictObject({
-    project_id: uuid,
-    parent_id: optionalUuid,
-    node_type_id: uuid,
-    node_key: key,
-    name,
-  }),
-  test_cases: z.strictObject({
-    project_id: uuid,
-    node_id: uuid,
-    case_key: key,
-    name,
-  }),
-  automation_bindings: z.strictObject({
-    test_case_id: uuid,
-    framework: key,
-    repository: key,
-    scenario_key: key,
-    tag: key,
-  }),
-  test_data_sets: z.strictObject({ project_id: uuid, data_key: key, name }),
-  test_data_versions: z.strictObject({
-    data_set_id: uuid,
-    version: z.int().positive(),
-    payload_artifact_id: optionalUuid,
-    payload_sha256: sha256,
-    schema_version: key,
-  }),
-  execution_batches: z.strictObject({
-    project_id: uuid,
-    external_run_id: key,
-    framework: key,
-    environment: key,
-    git_commit: key.optional(),
-    ci_id: key.optional(),
-  }),
-  scenario_runs: z.strictObject({
-    project_id: uuid,
-    batch_id: uuid,
-    test_case_id: uuid,
-    example_key: key.optional(),
-    external_execution_id: key,
-    tags: z.array(key).max(100).optional(),
-  }),
-  scenario_attempts: z.strictObject({
-    scenario_run_id: uuid,
-    attempt_number: z.int().positive(),
-    data_version_id: optionalUuid,
-    duration_ms: z.int().nonnegative().optional(),
-  }),
-  step_results: z.strictObject({
-    attempt_id: uuid,
-    sequence_no: z.int().nonnegative(),
-    name,
-    status: z.enum(['passed', 'failed', 'skipped', 'blocked']),
-    duration_ms: z.int().nonnegative().optional(),
-    error_message: z.string().max(4000).optional(),
-  }),
-  execution_events: z.strictObject({
-    attempt_id: uuid,
-    event_key: key,
-    event_type: key,
-    safe_metadata: z.record(z.string(), z.unknown()).optional(),
-  }),
-  document_requests: z.strictObject({
-    attempt_id: uuid,
-    request_key: key,
-    document_type: key,
-    source_type: z.literal('local'),
-    source_reference: key,
-    mode: z.literal('fetch-only'),
-    payload_artifact_id: optionalUuid,
-    payload_hash: sha256.optional(),
-    correlation_id: key.optional(),
-    deadline_at: z.iso.datetime(),
-  }),
-  document_request_attempts: z.strictObject({
-    document_request_id: uuid,
-    attempt_number: z.int().positive(),
-    operation: z.enum(['submit', 'poll', 'retrieve']),
-    status: z.enum(['success', 'pending', 'error']),
-    error_code: key.optional(),
-  }),
-  evidence_links: z
-    .strictObject({
-      artifact_id: uuid,
-      attempt_id: optionalUuid,
-      document_request_id: optionalUuid,
-      comparison_run_id: optionalUuid,
-      kind: artifactKindSchema,
-    })
-    .refine(
-      (v) =>
-        [v.attempt_id, v.document_request_id, v.comparison_run_id].filter(
-          Boolean,
-        ).length === 1,
-    ),
-};
-
-const historyQuerySchema = z.strictObject({
-  projectId: uuid.optional(),
-  parentId: z.union([uuid, z.literal('null')]).optional(),
-  nodeId: uuid.optional(),
-  batchId: uuid.optional(),
-  scenarioRunId: uuid.optional(),
-  attemptId: uuid.optional(),
-  dataSetId: uuid.optional(),
-  documentRequestId: uuid.optional(),
-  comparisonRunId: uuid.optional(),
-  status: key.optional(),
-  includeArchived: z.enum(['true', 'false']).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  cursor: z.string().max(512).optional(),
-});
-
-const resolveTagQuerySchema = z.strictObject({
-  framework: key,
-  repository: key,
-  tag: key,
-  includeArchived: z.enum(['true', 'false']).optional(),
-});
+import {
+  EXTENSION_BY_KIND,
+  decodeTimeIdCursor,
+  sendEvidenceDownload,
+} from './evidence-http.js';
 
 function resource(value: string): MvpResource | null {
   return mvpResources.includes(value as MvpResource)
@@ -201,7 +50,7 @@ function dbFailure(error: unknown): number {
 }
 
 function parseOwner(ownerType: string, ownerId: string): EvidenceOwner | null {
-  if (!uuid.safeParse(ownerId).success) return null;
+  if (!uuidSchema.safeParse(ownerId).success) return null;
   if (ownerType === 'attempt') return { attemptId: ownerId };
   if (ownerType === 'document-request') return { documentRequestId: ownerId };
   if (ownerType === 'comparison-run') return { comparisonRunId: ownerId };
@@ -227,29 +76,14 @@ export function createMvpRouter(
 
   if (storage) {
     const artifactStorage = storage;
-    router.get('/evidence-download/:evidenceId', async (req, res) => {
-      const evidenceId = String(req.params['evidenceId']);
-      if (!uuid.safeParse(evidenceId).success) {
-        res.sendStatus(404);
-        return;
-      }
-      try {
-        const artifact = await store.getEvidenceArtifact(evidenceId);
-        if (!artifact) {
-          res.sendStatus(404);
-          return;
-        }
-        const bytes = await artifactStorage.read(artifact);
-        res.set({
-          'Content-Type': CONTENT_TYPE_BY_KIND[artifact.kind],
-          'Cache-Control': 'no-store',
-          'X-Content-Type-Options': 'nosniff',
-        });
-        res.send(Buffer.from(bytes));
-      } catch {
-        res.sendStatus(500);
-      }
-    });
+    router.get('/evidence-download/:evidenceId', (req, res) =>
+      sendEvidenceDownload(
+        store,
+        artifactStorage,
+        String(req.params['evidenceId']),
+        res,
+      ),
+    );
 
     async function handleEvidenceUpload(
       owner: EvidenceOwner | null,
@@ -354,7 +188,7 @@ export function createMvpRouter(
   // Phase 1: Project hierarchy tree endpoint.
   router.get('/projects/:projectId/tree', async (req, res) => {
     const projectId = String(req.params['projectId']);
-    if (!uuid.safeParse(projectId).success) {
+    if (!uuidSchema.safeParse(projectId).success) {
       res.sendStatus(400);
       return;
     }
@@ -371,7 +205,7 @@ export function createMvpRouter(
     }
   });
 
-  // Phase 1: Cucumber tag resolution endpoint.
+  // Phase 1: Framework-agnostic automation tag resolution endpoint.
   router.get('/automation-bindings/resolve', async (req, res) => {
     const parsed = resolveTagQuerySchema.safeParse(req.query);
     if (!parsed.success) {
@@ -409,26 +243,14 @@ export function createMvpRouter(
     }
     let cursor: { time: Date; id: string } | undefined;
     if (parsed.data.cursor) {
-      try {
-        const decoded: unknown = JSON.parse(
-          Buffer.from(parsed.data.cursor, 'base64url').toString(),
-        );
-        if (
-          !Array.isArray(decoded) ||
-          decoded.length !== 2 ||
-          (decoded[0] !== null && typeof decoded[0] !== 'string') ||
-          !uuid.safeParse(decoded[1]).success
-        ) {
-          throw new Error('Bad cursor');
-        }
-        const time = decoded[0] === null ? new Date(0) : new Date(decoded[0]);
-        if (!Number.isFinite(time.getTime()))
-          throw new Error('Bad cursor time');
-        cursor = { time, id: decoded[1] as string };
-      } catch {
+      const decoded = decodeTimeIdCursor(parsed.data.cursor, {
+        allowNullTime: true,
+      });
+      if (!decoded) {
         res.status(400).json({ error: 'Invalid cursor' });
         return;
       }
+      cursor = decoded;
     }
     const filter: MvpListFilter = {
       projectId: parsed.data.projectId,
@@ -467,7 +289,7 @@ export function createMvpRouter(
       res.sendStatus(404);
       return;
     }
-    const parsed = fields[table].safeParse(req.body);
+    const parsed = mvpResourceSchemas[table].safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid request fields' });
       return;
@@ -495,7 +317,7 @@ export function createMvpRouter(
     const filter = req.query['projectId'];
     if (
       filter !== undefined &&
-      (typeof filter !== 'string' || !uuid.safeParse(filter).success)
+      (typeof filter !== 'string' || !uuidSchema.safeParse(filter).success)
     ) {
       res.sendStatus(400);
       return;
@@ -522,7 +344,7 @@ export function createMvpRouter(
   router.get('/:resource/:id', async (req, res) => {
     const table = resource(String(req.params['resource']));
     const id = String(req.params['id']);
-    if (!table || !uuid.safeParse(id).success) {
+    if (!table || !uuidSchema.safeParse(id).success) {
       res.sendStatus(404);
       return;
     }
@@ -539,7 +361,7 @@ export function createMvpRouter(
     const table = String(req.params['resource']);
     const id = String(req.params['id']);
     if (
-      !uuid.safeParse(id).success ||
+      !uuidSchema.safeParse(id).success ||
       !['projects', 'project_nodes', 'test_cases'].includes(table)
     ) {
       res.sendStatus(404);
@@ -560,15 +382,13 @@ export function createMvpRouter(
   router.post('/:resource/:id/finish', async (req, res) => {
     const table = String(req.params['resource']);
     const id = String(req.params['id']);
-    if (!uuid.safeParse(id).success) {
+    if (!uuidSchema.safeParse(id).success) {
       res.sendStatus(400);
       return;
     }
     try {
       if (table === 'execution_batches') {
-        const parsed = z
-          .strictObject({ status: z.enum(['passed', 'failed', 'cancelled']) })
-          .safeParse(req.body);
+        const parsed = finishBatchSchema.safeParse(req.body);
         if (!parsed.success) {
           res.sendStatus(400);
           return;
@@ -578,12 +398,7 @@ export function createMvpRouter(
         else if (result.outcome === 'conflict') res.sendStatus(409);
         else res.json(result.row);
       } else if (table === 'scenario_attempts') {
-        const parsed = z
-          .strictObject({
-            status: z.enum(['passed', 'failed', 'blocked', 'skipped']),
-            duration_ms: z.int().nonnegative().optional(),
-          })
-          .safeParse(req.body);
+        const parsed = finishAttemptSchema.safeParse(req.body);
         if (!parsed.success) {
           res.sendStatus(400);
           return;
@@ -597,11 +412,7 @@ export function createMvpRouter(
         else if (result.outcome === 'conflict') res.sendStatus(409);
         else res.json(result.row);
       } else if (table === 'document_requests') {
-        const parsed = z
-          .strictObject({
-            status: z.enum(['submitted', 'ready', 'failed', 'timed_out']),
-          })
-          .safeParse(req.body);
+        const parsed = transitionDocumentRequestSchema.safeParse(req.body);
         if (!parsed.success) {
           res.sendStatus(400);
           return;
