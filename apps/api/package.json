@@ -20,19 +20,20 @@
     "start": "node dist/index.js"
   },
   "dependencies": {
-    "@intellidocqe/config": "0.0.0",
-    "@intellidocqe/observability": "0.0.0",
-    "express": "5.3.0",
-    "helmet": "8.1.0",
-    "cors": "2.8.6",
     "@intellidocqe/application": "0.0.0",
-    "@intellidocqe/source-connectors": "0.0.0",
+    "@intellidocqe/artifact-storage": "0.0.0",
+    "@intellidocqe/config": "0.0.0",
     "@intellidocqe/contracts": "0.0.0",
+    "@intellidocqe/observability": "0.0.0",
     "@intellidocqe/persistence": "0.0.0",
-    "@intellidocqe/artifact-storage": "0.0.0"
+    "@intellidocqe/source-connectors": "0.0.0",
+    "@scalar/express-api-reference": "0.10.51",
+    "cors": "2.8.6",
+    "express": "5.3.0",
+    "helmet": "8.1.0"
   },
   "devDependencies": {
-    "@types/express": "5.0.6",
-    "@types/cors": "2.8.19"
+    "@types/cors": "2.8.19",
+    "@types/express": "5.0.6"
   }
 }

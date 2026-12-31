@@ -1,31 +1,102 @@
 # IntelliDocQE backend
 
-This repository provides the IntelliDocQE backend (Express API, PostgreSQL-leased worker, Drizzle/SQL-first PostgreSQL 17 persistence, immutable local artifact storage, deterministic PDF comparator, and v1 HTTP APIs). All functional APIs are gated to non-production loopback mode until centralized authentication is added (Phase 9).
+Backend for IntelliDocQE: an Express API, PostgreSQL-leased worker, PostgreSQL 17 persistence (Drizzle + SQL-first migrations), immutable local artifact storage, deterministic PDF comparator (`pdfjs-dist`), and `v1` HTTP APIs.
 
-## Start
+Until centralized authentication lands (Phase 9), all functional routes (`/api/v1/{mvp,baselines,comparison-runs,reports}`), `/openapi.json`, and the Scalar UI (`/docs`) are mounted **only** when `NODE_ENV !== 'production'` and `HOST` is a loopback address (`127.0.0.1`, `::1`, or `localhost`).
 
-Requires Node.js >=22 (`.nvmrc` targets `26.13.1`) and npm >=10. Install Node from [nodejs.org](https://nodejs.org/) or with a version manager that reads `.nvmrc` (for example `fnm use` or `nvm use`).
+## Prerequisites
+
+- **Node.js** >= 22 (`.nvmrc` targets `26.13.1`) and **npm** >= 10
+- **Docker** (with Compose v2) for local PostgreSQL 17 and optional pgAdmin
+
+## Quickstart (full local backend)
+
+1. **Install dependencies:**
+
+   ```sh
+   npm ci
+   ```
+
+2. **Create your local `.env`:**
+
+   ```sh
+   cp .env.example .env
+   ```
+
+   To run the **full API + active worker** (instead of `/health`-only API + idle worker), uncomment these three lines in `.env` (keep `HOST=127.0.0.1`):
+
+   ```env
+   DATABASE_URL=postgresql://intellidocqe:local_dev_only@127.0.0.1:5433/intellidocqe_dev
+   ARTIFACT_STORAGE_DIR=./local-artifacts
+   LOCAL_DOCUMENT_API_ENABLED=true
+   ```
+
+   If your PostgreSQL password contains reserved URL characters (like `@`), percent-encode them in `DATABASE_URL` (e.g., `%40`). See `.env.example` for all worker tuning and Compose override variables.
+
+3. **Start PostgreSQL 17 (and optional pgAdmin):**
+
+   ```sh
+   docker compose --profile local-db up -d --wait db pgadmin
+   ```
+
+   Host tools connect to `127.0.0.1:5433` (`intellidocqe_dev`). pgAdmin is at `http://127.0.0.1:5050` and connects internally to `db:5432`.
+
+4. **Apply database migrations:**
+
+   ```sh
+   npm run db:migrate --workspace=@intellidocqe/persistence
+   ```
+
+5. **Create local document/artifact folders (if not already present):**
+
+   ```sh
+   mkdir -p local-documents local-artifacts
+   ```
+
+   Both directories are ignored by Git.
+
+6. **Start the API and worker:**
+
+   ```sh
+   npm run dev
+   ```
+
+   Or run them separately in two terminals:
+
+   ```sh
+   npm run dev:api
+   npm run dev:worker
+   ```
+
+   App changes reload automatically. Restart after editing shared packages under `packages/`.
+
+7. **Verify everything is running:**
+   - Liveness: `curl http://127.0.0.1:3000/health` → `{"status":"ok"}`
+   - Readiness: `curl http://127.0.0.1:3000/ready` → `{"status":"ready","database":"ok","storage":"ok"}` (or `unconfigured` when `DATABASE_URL` / `ARTIFACT_STORAGE_DIR` are unset)
+   - Interactive API docs (Scalar UI): `http://127.0.0.1:3000/docs`
+   - Live OpenAPI 3.1 spec: `http://127.0.0.1:3000/openapi.json`
+
+## API specs & docs
+
+When running in non-production loopback mode, open **`http://127.0.0.1:3000/docs`** for the interactive Scalar UI (with live request testing and code samples). The committed OpenAPI 3.1 specification lives in [`docs/openapi.json`](docs/openapi.json) — regenerate it after changing contracts or routes:
 
 ```sh
-npm ci
-npm run dev
+npm run openapi:generate
 ```
 
-Run separately with `npm run dev:api` or `npm run dev:worker`. The API exposes `GET /health` (liveness) and `GET /ready` (database/storage readiness); the worker runs in active mode when `DATABASE_URL`, `LOCAL_DOCUMENT_DIR`, and `ARTIFACT_STORAGE_DIR` are all set, and idle otherwise. App changes reload automatically. Restart development after changing shared packages.
+Vitest fails if `docs/openapi.json` drifts from `@intellidocqe/contracts`.
 
-## Repository
+## Local PDF acquisition (development only)
 
-- `apps/api`: Express HTTP runtime.
-- `apps/worker`: independent processing runtime.
-- `packages/`: shared contracts, business layers and infrastructure boundaries.
-- `docs/architecture.md`: package responsibilities and development rules.
-- `docs/database.md`: local PostgreSQL setup, Drizzle migrations, and repository tests.
+When `LOCAL_DOCUMENT_API_ENABLED=true` and `HOST=127.0.0.1` (non-production only), the API reads generated PDFs from `LOCAL_DOCUMENT_DIR` (default `./local-documents`):
 
-## Configuration
+1. Check status: `GET http://127.0.0.1:3000/api/v1/documents/run-123/status` → `PENDING`.
+2. Write the PDF to `local-documents/run-123.pdf.tmp`, close it, then atomically rename it to `run-123.pdf` in the same folder.
+3. Recheck status (`READY`), then fetch `GET http://127.0.0.1:3000/api/v1/documents/run-123/content` (returns PDF bytes, or `202` with `Retry-After` while pending).
 
-Defaults work without `.env`. Optionally copy `.env.example` to `.env` at the root; process environment takes precedence. CORS entries must be exact HTTP(S) origins without paths, credentials or trailing slashes. Empty CORS configuration allows no cross-origin browser access.
+Only simple document IDs (`A-Z`, `a-z`, digits, `_`, `-`) are accepted. Symlinks, invalid PDF headers, and files exceeding `MAX_DOCUMENT_SIZE_MB` (default `10`, max `100`) are rejected. The connector checks only PDF header bytes; full parsing runs in the worker. This interface is unauthenticated — never expose it beyond trusted local development.
 
-## Checks
+## Checks and tests
 
 ```sh
 npm run lint
@@ -35,51 +106,50 @@ npm run build
 npm run format:check
 ```
 
-Use `npm run format` to apply formatting and `npm run coverage` for a coverage report (`coverage/index.html`). After building, start a runtime with `npm run start --workspace=@intellidocqe/api` or `npm run start --workspace=@intellidocqe/worker`.
+Additional commands:
 
-`npm ci` installs a pre-commit hook (husky + lint-staged) that runs ESLint and Prettier on staged files. Typecheck and tests still run in CI. Install scripts are allow-listed per package version in `package.json` (`allowScripts`); approve new ones with `npm install-scripts approve <pkg>`.
+- `npm run format` — apply Prettier formatting.
+- `npm run coverage` — Vitest coverage report (`coverage/index.html`).
+- `npm run test:unit --workspace=@intellidocqe/application` — application unit tests.
+- `npm run test:db --workspace=@intellidocqe/persistence` — PostgreSQL integration tests (requires disposable DB + `DATABASE_URL`).
+- `npm run test:e2e` — full HTTP + worker + crash-recovery release suite (requires `DATABASE_URL`).
+- `npm run cleanup:orphans` — sweep stale temp/unreferenced files in `ARTIFACT_STORAGE_DIR`.
+- `npm run start --workspace=@intellidocqe/api` / `npm run start --workspace=@intellidocqe/worker` — run compiled builds.
 
-## Editor
+`npm ci` installs a pre-commit hook (`husky` + `lint-staged`) that runs ESLint and Prettier on staged files. Install scripts are allow-listed per package version in `package.json` (`allowScripts`).
 
-Open the repository root in VS Code and install the recommended extensions. Files format on save. `.vscode/launch.json` debugs the API, the worker or the current test file after building. Line endings are LF everywhere (`.gitattributes`, `.editorconfig`), including on Windows.
-
-## Containers
+## Docker
 
 ```sh
 docker compose up --build -d --wait --wait-timeout 60
 ```
 
-For restart policies and resource limits, use both files:
+For restart policies and resource limits:
 
 ```sh
 docker compose -f compose.yaml -f compose.production.yaml up --build -d --wait --wait-timeout 60
 ```
 
-The API binds to host loopback on port 3000. Put HTTPS in front before public access. Set container environment explicitly in Compose. Resource limits are starting values, not capacity-tested sizing. CI builds both images and smoke-tests `/health` and worker startup.
+The API binds to host loopback on port `3000`; put HTTPS in front before public access. The containerized API runs with `NODE_ENV=production`, so unauthenticated dev routes (including `/docs`, `/openapi.json`, and local document endpoints) stay disabled.
 
-## Local PDF acquisition (development only)
+## Repository layout
 
-Set `HOST=127.0.0.1`, `LOCAL_DOCUMENT_API_ENABLED=true`, and `LOCAL_DOCUMENT_DIR` to a dedicated
-trusted folder (default `./local-documents`). Start the API with `npm run dev:api`.
-The endpoints are disabled by default and cannot be enabled with
-`NODE_ENV=production`. The Docker Compose API mounts `./local-documents` read-only;
-The local-only endpoints are intended for host-side development, not the
-containerized API: the API must bind to loopback when enabled.
+- `apps/api` — Express HTTP runtime (`GET /health`, `GET /ready`, `v1` routes, `/openapi.json`, Scalar `/docs`).
+- `apps/worker` — independent PostgreSQL-leased worker runtime (PDF retrieval, comparison, findings).
+- `packages/` — shared contracts (`contracts`), domain/application ports, Drizzle persistence, job runner, PDF engine, source/storage adapters, config, and observability.
 
-Publish `run-123.pdf` by writing `run-123.pdf.tmp` first and renaming it after
-closing the writer. Do not publish files through the API. Call:
+## Documentation index
 
-- `GET /api/v1/documents/run-123/status` for `PENDING` or `READY`.
-- `GET /api/v1/documents/run-123/content` for PDF bytes, or HTTP 202 with
-  `Retry-After` while pending.
+- [`docs/openapi.json`](docs/openapi.json) — generated OpenAPI 3.1 contract (browse via `/docs`).
+- [`docs/automation-ingestion-api.md`](docs/automation-ingestion-api.md) — `v1` ingestion workflow and non-blocking status model.
+- [`docs/baseline-api.md`](docs/baseline-api.md) — baseline CRUD, immutable revisions, and PDF upload/download.
+- [`docs/architecture.md`](docs/architecture.md) — package boundaries and development rules.
+- [`docs/database.md`](docs/database.md) — PostgreSQL 17 setup, migrations, and schema overview.
+- [`docs/erd.md`](docs/erd.md) & [`docs/database-design-decisions.md`](docs/database-design-decisions.md) — ERD and design decisions.
+- [`docs/database-migration-plan.md`](docs/database-migration-plan.md) — forward-only migration log (`0000`–`0010`) and procedure.
+- [`docs/release-testing.md`](docs/release-testing.md) — E2E release test harness and orphan cleanup runbook.
+- [`docs/MVP_DEVELOPMENT_GUIDE.md`](docs/MVP_DEVELOPMENT_GUIDE.md) — phase-by-phase MVP implementation tracker.
 
-Only simple document IDs (`A-Z`, `a-z`, digits, underscore, hyphen) are accepted.
-The connector rejects symlinks, invalid signatures, and oversized files.
-`MAX_DOCUMENT_SIZE_MB` defaults to 10 and is limited to 100. This only checks
-PDF header bytes; full PDF validation belongs to the PDF engine. This local
-endpoint is **not authenticated** and must not be exposed beyond a trusted
-local development environment.
+## Editor
 
-## Comparison-run API
-
-See `docs/comparison-run-api.md` for the local-development create/get/list API. It does not trigger PDF processing.
+Open the repository root in VS Code and install the recommended extensions. Files format on save, `.vscode/launch.json` debugs the API/worker/current test after building, and line endings are LF everywhere (`.gitattributes`, `.editorconfig`).

@@ -4,9 +4,7 @@ The database layer targets PostgreSQL 17 and one client per deployment. Migratio
 
 ## Local setup
 
-Use the repository's pinned Node/npm versions from the repository root. When
-applying this patch for the first time, run `npm install` and commit the updated
-`package-lock.json`. Use `npm ci` once the lockfile is updated.
+Use Node.js >= 22 and npm >= 10 from the repository root (`npm ci`).
 
 1. Start the existing development services:
 

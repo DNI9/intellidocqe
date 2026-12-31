@@ -289,3 +289,5 @@ export const createBaselineVersionSchema = z.strictObject({
 export const uploadBaselineVersionQuerySchema = z.strictObject({
   version: z.coerce.number().int().positive().optional(),
 });
+
+export { buildOpenApiDocument, type OpenApiDocument } from './openapi.js';

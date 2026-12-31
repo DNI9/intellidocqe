@@ -16,6 +16,7 @@ import { createRunRouter } from './run-routes.js';
 import { createMvpRouter } from './mvp-routes.js';
 import { createReportingRouter } from './reporting-routes.js';
 import { createBaselineRouter } from './baseline-routes.js';
+import { createDocsRouter } from './docs-routes.js';
 import type { MvpStore } from '@intellidocqe/persistence';
 
 export const errorHandler: ErrorRequestHandler = (
@@ -243,6 +244,9 @@ export function createApp(
         config.MAX_DOCUMENT_SIZE_MB,
       ),
     );
+  }
+  if (config.NODE_ENV !== 'production' && isLoopbackHost(config.HOST)) {
+    app.use(createDocsRouter());
   }
   app.use((_req, res) => {
     res
