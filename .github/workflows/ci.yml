@@ -1,8 +1,24 @@
-name: Backend foundation
+name: Backend validation
 on: [push, pull_request]
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: intellidocqe
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: intellidocqe_ci
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd="pg_isready -U intellidocqe -d intellidocqe_ci"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
+    env:
+      DATABASE_URL: postgresql://intellidocqe:ci_test_password@127.0.0.1:5432/intellidocqe_ci
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -15,12 +31,18 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run format:check
+      - run: npm run test:unit --workspace=@intellidocqe/application
+      - run: npm run db:migrate --workspace=@intellidocqe/persistence
+      - run: npm run db:migrate --workspace=@intellidocqe/persistence
+      - run: npm run test:db --workspace=@intellidocqe/persistence
+      - run: npm run test:e2e
       - run: docker compose config --quiet
       - run: docker compose build
       - name: Container smoke test
         run: |
           docker compose up -d --wait --wait-timeout 60 api worker
           curl --fail --retry 5 --retry-delay 1 http://127.0.0.1:3000/health
+          curl --fail --retry 5 --retry-delay 1 http://127.0.0.1:3000/ready
           docker compose logs worker | grep 'worker ready'
       - name: Stop containers
         if: always()

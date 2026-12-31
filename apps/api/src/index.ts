@@ -1,18 +1,21 @@
 import { createRunService } from '@intellidocqe/application';
 import {
   openDatabase,
+  pingDatabase,
   createRunStore,
   createMvpStore,
   createReportingStore,
 } from '@intellidocqe/persistence';
 import { hashRun } from './run-routes.js';
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import { access } from 'node:fs/promises';
 import { createDocumentAcquisitionService } from '@intellidocqe/application';
 import { createLocalFolderSource } from '@intellidocqe/source-connectors';
 import { loadApiConfig, loadEnvironment } from '@intellidocqe/config';
 import { createLogger } from '@intellidocqe/observability';
 import { createServer } from 'node:http';
-import { createApp } from './app.js';
+import { createApp, type ReadinessChecks } from './app.js';
 import { createLocalArtifactStorage } from '@intellidocqe/artifact-storage';
 
 loadEnvironment();
@@ -40,11 +43,27 @@ const runs = db
     })
   : undefined;
 const mvpStore = db ? createMvpStore(db.database) : undefined;
-const artifactStorage =
+const artifactStorageDir =
   local && config.ARTIFACT_STORAGE_DIR
-    ? createLocalArtifactStorage(config.ARTIFACT_STORAGE_DIR)
+    ? config.ARTIFACT_STORAGE_DIR
     : undefined;
+const artifactStorage = artifactStorageDir
+  ? createLocalArtifactStorage(artifactStorageDir)
+  : undefined;
 const reportingStore = db ? createReportingStore(db.database) : undefined;
+const readiness: ReadinessChecks = {};
+if (db) {
+  readiness.database = async () => {
+    await pingDatabase(db.database);
+    return true;
+  };
+}
+if (artifactStorageDir) {
+  readiness.storage = async () => {
+    await access(artifactStorageDir, constants.R_OK | constants.W_OK);
+    return true;
+  };
+}
 const server = createServer(
   createApp(
     config,
@@ -54,6 +73,7 @@ const server = createServer(
     mvpStore,
     artifactStorage,
     reportingStore,
+    readiness,
   ),
 );
 

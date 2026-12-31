@@ -44,6 +44,11 @@ export const errorHandler: ErrorRequestHandler = (
     });
 };
 
+export interface ReadinessChecks {
+  database?: () => Promise<boolean>;
+  storage?: () => Promise<boolean>;
+}
+
 export function createApp(
   config: ApiConfig,
   logger: Logger,
@@ -52,6 +57,7 @@ export function createApp(
   mvp?: MvpStore,
   storage?: ArtifactStoragePort,
   reports?: ReportingStore,
+  readiness?: ReadinessChecks,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -91,6 +97,38 @@ export function createApp(
   });
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok' });
+  });
+  app.get('/ready', async (_req, res) => {
+    const runProbe = async (
+      fn: (() => Promise<boolean>) | undefined,
+    ): Promise<'ok' | 'error' | 'unconfigured'> => {
+      if (!fn) return 'unconfigured';
+      try {
+        return (await fn()) ? 'ok' : 'error';
+      } catch {
+        return 'error';
+      }
+    };
+    const [database, storageState] = await Promise.all([
+      runProbe(readiness?.database),
+      runProbe(readiness?.storage),
+    ]);
+    const ok = database !== 'error' && storageState !== 'error';
+    if (!ok) {
+      res
+        .status(503)
+        .type('application/problem+json')
+        .json({
+          type: 'about:blank',
+          title: 'Service Unavailable',
+          status: 503,
+          database,
+          storage: storageState,
+          requestId: res.getHeader('x-request-id'),
+        });
+      return;
+    }
+    res.json({ status: 'ready', database, storage: storageState });
   });
   if (config.LOCAL_DOCUMENT_API_ENABLED && documents) {
     const route = '/api/v1/documents/:documentId';

@@ -14,13 +14,15 @@
   "packageManager": "npm@11.21.1",
   "scripts": {
     "dev": "npm run build && concurrently --kill-others \"npm run dev --workspace=@intellidocqe/api\" \"npm run dev --workspace=@intellidocqe/worker\"",
-    "dev:api": "npm run build --workspace=@intellidocqe/config && npm run build --workspace=@intellidocqe/observability && npm run build --workspace=@intellidocqe/application && npm run build --workspace=@intellidocqe/contracts && npm run build --workspace=@intellidocqe/persistence && npm run dev --workspace=@intellidocqe/api",
+    "dev:api": "npm run build --workspace=@intellidocqe/config && npm run build --workspace=@intellidocqe/observability && npm run build --workspace=@intellidocqe/application && npm run build --workspace=@intellidocqe/contracts && npm run build --workspace=@intellidocqe/source-connectors && npm run build --workspace=@intellidocqe/artifact-storage && npm run build --workspace=@intellidocqe/persistence && npm run dev --workspace=@intellidocqe/api",
     "dev:worker": "npm run build --workspace=@intellidocqe/application && npm run build --workspace=@intellidocqe/config && npm run build --workspace=@intellidocqe/observability && npm run build --workspace=@intellidocqe/persistence && npm run build --workspace=@intellidocqe/source-connectors && npm run build --workspace=@intellidocqe/artifact-storage && npm run build --workspace=@intellidocqe/pdf-engine && npm run build --workspace=@intellidocqe/jobs && npm run dev --workspace=@intellidocqe/worker",
     "build": "tsc -b",
     "typecheck": "tsc -b && tsc -p tsconfig.tests.json --noEmit",
     "lint": "eslint .",
     "format": "prettier --write .",
     "test": "npm run build && vitest run",
+    "test:e2e": "npm run build && node scripts/release-test.mjs",
+    "cleanup:orphans": "node --env-file-if-exists=.env scripts/cleanup-orphans.mjs",
     "coverage": "npm run build && vitest run --coverage",
     "format:check": "prettier --check .",
     "prepare": "husky"

@@ -140,12 +140,12 @@ External automation scenario (e.g., Cucumber) with test data → Project/LOB/Tra
 
 **Depends:** 0–9.
 
-- [ ] Validate fresh database setup, upgrade from `0000`/`0001`, repeated migrations and backup/restore.
-- [ ] Run E2E matching, mismatching, delayed/missing PDF, retry, worker crash and parallel scenarios (including independent attempt completion while a batch is still running).
-- [ ] Run full lint/typecheck/test/build/format, DB integration, Docker smoke, Windows connector and security checks.
-- [ ] Review retention, redaction, cleanup, resource limits, documentation, demo and known limitations.
-- [ ] Record reproducible MVP sign-off and deployment runbook.
-      **Done:** External automation execution yields immediate attempt status, durable PDF verdict, evidence and accurate historical dashboard entry; all required checks pass. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [x] Validate fresh database setup, upgrade from `0000`/`0001`, repeated migrations and backup/restore. _(Verified via `scripts/release-test.mjs` and `pg_dump`/`pg_restore` drill.)_
+- [x] Run E2E matching, mismatching, delayed/missing PDF, retry, worker crash and parallel scenarios (including independent attempt completion while a batch is still running). _(Verified via `npm run test:e2e` against live compiled API + active worker + PostgreSQL 17.)_
+- [ ] Run full lint/typecheck/test/build/format, DB integration, Docker smoke, Windows connector and security checks. _(Linux backend checks + CI Postgres 17 E2E workflow done; Windows connector and Phase 9 security checks remain pending.)_
+- [ ] Review retention, redaction, cleanup, resource limits, documentation, demo and known limitations. _(Orphan cleanup script `scripts/cleanup-orphans.mjs` and runbook [`docs/release-testing.md`](release-testing.md) added; retention policy and demo pending.)_
+- [ ] Record reproducible MVP sign-off and deployment runbook. _(Backend release-testing runbook ready; final sign-off waits for Phase 9 frontend/security.)_
+      **Done:** External automation execution yields immediate attempt status, durable PDF verdict, evidence and accurate historical dashboard entry; all required checks pass. **Commit/evidence:** `docs/release-testing.md`, `scripts/release-test.mjs`, `scripts/cleanup-orphans.mjs`, `.github/workflows/ci.yml` **Blockers:** Phase 9 (frontend/auth) and Windows connector validation if in scope
 
 ## Phase tracker
 

@@ -43,6 +43,98 @@ describe('HTTP foundation', () => {
     expect(response.headers.has('x-powered-by')).toBe(false);
   });
 
+  it('serves readiness reflecting unconfigured, healthy, and failing probes', async () => {
+    const unconfiguredUrl = await listen(
+      createApp(loadApiConfig({}), createLogger('test', 'silent')),
+    );
+    const r0 = await fetch(`${unconfiguredUrl}/ready`);
+    expect(r0.status).toBe(200);
+    expect(await r0.json()).toEqual({
+      status: 'ready',
+      database: 'unconfigured',
+      storage: 'unconfigured',
+    });
+    await new Promise<void>((resolve, reject) =>
+      server!.close((err) => (err ? reject(err) : resolve())),
+    );
+    server = undefined;
+
+    const okUrl = await listen(
+      createApp(
+        loadApiConfig({}),
+        createLogger('test', 'silent'),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { database: async () => true, storage: async () => true },
+      ),
+    );
+    const r1 = await fetch(`${okUrl}/ready`);
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({
+      status: 'ready',
+      database: 'ok',
+      storage: 'ok',
+    });
+    await new Promise<void>((resolve, reject) =>
+      server!.close((err) => (err ? reject(err) : resolve())),
+    );
+    server = undefined;
+
+    const failUrl = await listen(
+      createApp(
+        loadApiConfig({}),
+        createLogger('test', 'silent'),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        {
+          database: async () => {
+            throw new Error('db down');
+          },
+          storage: async () => true,
+        },
+      ),
+    );
+    const r2 = await fetch(`${failUrl}/ready`);
+    expect(r2.status).toBe(503);
+    expect(r2.headers.get('content-type')).toContain(
+      'application/problem+json',
+    );
+    const body = (await r2.json()) as Record<string, unknown>;
+    expect(body['database']).toBe('error');
+    expect(body['storage']).toBe('ok');
+    expect(JSON.stringify(body)).not.toContain('db down');
+    await new Promise<void>((resolve, reject) =>
+      server!.close((err) => (err ? reject(err) : resolve())),
+    );
+    server = undefined;
+
+    const storageFailUrl = await listen(
+      createApp(
+        loadApiConfig({}),
+        createLogger('test', 'silent'),
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        { database: async () => true, storage: async () => false },
+      ),
+    );
+    const r3 = await fetch(`${storageFailUrl}/ready`);
+    expect(r3.status).toBe(503);
+    expect(await r3.json()).toMatchObject({
+      status: 503,
+      database: 'ok',
+      storage: 'error',
+    });
+  });
+
   it('returns not found and rejects malformed JSON', async () => {
     const url = await listen(
       createApp(loadApiConfig({}), createLogger('test', 'silent')),

@@ -99,12 +99,17 @@ export default tseslint.config(
     },
   },
   {
-    files: ['packages/persistence/**/*.mjs'],
+    files: ['packages/persistence/**/*.mjs', 'scripts/**/*.mjs'],
     languageOptions: {
       globals: {
         process: 'readonly',
         URL: 'readonly',
         console: 'readonly',
+        Buffer: 'readonly',
+        fetch: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
+        AbortSignal: 'readonly',
       },
     },
   },

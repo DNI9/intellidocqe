@@ -280,6 +280,7 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
               LEAST(deadline_at, statement_timestamp() + (${backoffMs} * interval '1 millisecond'))
             ),
             poll_attempts = poll_attempts + 1,
+            attempt_count = 0,
             last_error_code = ${errorCode ?? null},
             lease_owner = NULL,
             lease_token = NULL,
