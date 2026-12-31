@@ -33,10 +33,10 @@ Cucumber scenario with test data â†’ Project/LOB/Transaction/Feature/Test Case â
 **Depends:** None.
 
 - [ ] Confirm current repository commit, APIs, migration journal, constraints and legacy data.
-- [ ] Record baseline root checks and PostgreSQL tests.
-- [ ] Create `docs/erd.md` with PK/FK, cardinalities, uniqueness, cycle prevention, archival and nullable legacy links.
-- [ ] Approve retry identity, status rules, baseline selection, payload retention and migration order.
-      **Done:** ERD and migration plan approved. **Commit/evidence:** `_____` **Blockers:** `_____`
+- [ ] Record baseline root checks and PostgreSQL tests in `docs/phase0-verification.md` (pending local execution).
+- [x] Draft `docs/erd.md` with PK/FK, cardinalities, uniqueness, cycle prevention, archival and nullable legacy links (approval pending).
+- [ ] Approve proposals in `docs/database-design-decisions.md` and `docs/database-migration-plan.md`; resolve open retention/security decisions.
+      **Status:** In progress, documentation drafted; approval and local runtime verification pending. **Done:** ERD and migration plan approved. **Commit/evidence:** `_____` **Blockers:** `_____`
 
 ## Phase 1: Project hierarchy and test catalog
 
@@ -143,19 +143,19 @@ Cucumber scenario with test data â†’ Project/LOB/Transaction/Feature/Test Case â
 
 ## Phase tracker
 
-| Phase | Deliverable               | Status      | Commit/PR |
-| ----- | ------------------------- | ----------- | --------- |
-| 0     | Baseline and ERD          | Not started |           |
-| 1     | Hierarchy/catalog         | Not started |           |
-| 2     | Execution history/data    | Not started |           |
-| 3     | Document/comparison links | Not started |           |
-| 4     | Artifact storage          | Not started |           |
-| 5     | Worker orchestration      | Not started |           |
-| 6     | PDF comparison            | Not started |           |
-| 7     | Cucumber adapter          | Not started |           |
-| 8     | Reporting APIs            | Not started |           |
-| 9     | Frontend/security         | Not started |           |
-| 10    | MVP validation            | Not started |           |
+| Phase | Deliverable               | Status                                                        | Commit/PR |
+| ----- | ------------------------- | ------------------------------------------------------------- | --------- |
+| 0     | Baseline and ERD          | In progress: documents drafted; approval/local checks pending |           |
+| 1     | Hierarchy/catalog         | Not started                                                   |           |
+| 2     | Execution history/data    | Not started                                                   |           |
+| 3     | Document/comparison links | Not started                                                   |           |
+| 4     | Artifact storage          | Not started                                                   |           |
+| 5     | Worker orchestration      | Not started                                                   |           |
+| 6     | PDF comparison            | Not started                                                   |           |
+| 7     | Cucumber adapter          | Not started                                                   |           |
+| 8     | Reporting APIs            | Not started                                                   |           |
+| 9     | Frontend/security         | Not started                                                   |           |
+| 10    | MVP validation            | Not started                                                   |           |
 
 ## Agent handoff template
 

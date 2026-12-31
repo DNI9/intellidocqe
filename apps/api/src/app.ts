@@ -1,6 +1,7 @@
-import type { RunService } from '@intellidocqe/application';
-import { createRunRouter } from './run-routes.js';
-import type { DocumentAcquisitionService } from '@intellidocqe/application';
+import type {
+  DocumentAcquisitionService,
+  RunService,
+} from '@intellidocqe/application';
 import { DocumentError } from '@intellidocqe/application';
 import type { ApiConfig } from '@intellidocqe/config';
 import type { Logger } from '@intellidocqe/observability';
@@ -8,6 +9,10 @@ import cors from 'cors';
 import express, { type ErrorRequestHandler } from 'express';
 import helmet from 'helmet';
 import { randomUUID } from 'node:crypto';
+import { createRunRouter } from './run-routes.js';
+import { createMvpRouter } from './mvp-routes.js';
+import type { MvpStore } from '@intellidocqe/persistence';
+import type { createLocalArtifactStorage } from '@intellidocqe/artifact-storage';
 
 export const errorHandler: ErrorRequestHandler = (
   error: unknown,
@@ -42,6 +47,8 @@ export function createApp(
   logger: Logger,
   documents?: DocumentAcquisitionService,
   runs?: RunService,
+  mvp?: MvpStore,
+  storage?: ReturnType<typeof createLocalArtifactStorage>,
 ) {
   const app = express();
   app.disable('x-powered-by');
@@ -146,6 +153,13 @@ export function createApp(
     ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
   ) {
     app.use('/api/v1/comparison-runs', createRunRouter(runs));
+  }
+  if (
+    mvp &&
+    config.NODE_ENV !== 'production' &&
+    ['127.0.0.1', '::1', 'localhost'].includes(config.HOST)
+  ) {
+    app.use('/api/v1/mvp', createMvpRouter(mvp, storage));
   }
   app.use((_req, res) => {
     res

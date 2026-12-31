@@ -1,0 +1,33 @@
+import { readFileSync } from 'node:fs';
+import { expect, test } from 'vitest';
+const root = new URL('../drizzle/', import.meta.url);
+const journal = JSON.parse(
+  readFileSync(new URL('meta/_journal.json', root), 'utf8'),
+) as { entries: Array<{ tag: string }> };
+test('MVP migration journal is ordered and preserves existing migrations', () => {
+  expect(journal.entries.map((entry) => entry.tag)).toEqual([
+    '0000_database_foundation',
+    '0001_run_api',
+    '0002_project_catalog',
+    '0003_execution_history',
+    '0004_document_links',
+    '0005_evidence_links',
+  ]);
+  for (const entry of journal.entries) {
+    const sql = readFileSync(new URL(`${entry.tag}.sql`, root), 'utf8');
+    expect(sql.length).toBeGreaterThan(100);
+    expect(/DROP TABLE|TRUNCATE /i.test(sql)).toBe(false);
+  }
+});
+test('MVP relationships and immutability are declared', () => {
+  const read = (file: string) => readFileSync(new URL(file, root), 'utf8');
+  expect(read('0002_project_catalog.sql')).toMatch(/project_node_validate/);
+  expect(read('0003_execution_history.sql')).toMatch(
+    /immutable_test_data_version/,
+  );
+  expect(read('0003_execution_history.sql')).toMatch(/attempt_data_project/);
+  expect(read('0004_document_links.sql')).toMatch(
+    /immutable_document_request_inputs/,
+  );
+  expect(read('0005_evidence_links.sql')).toMatch(/evidence_single_owner/);
+});

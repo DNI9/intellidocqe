@@ -1,5 +1,9 @@
 import { createRunService } from '@intellidocqe/application';
-import { openDatabase, createRunStore } from '@intellidocqe/persistence';
+import {
+  openDatabase,
+  createRunStore,
+  createMvpStore,
+} from '@intellidocqe/persistence';
 import { hashRun } from './run-routes.js';
 import { randomUUID } from 'node:crypto';
 import { createDocumentAcquisitionService } from '@intellidocqe/application';
@@ -8,6 +12,7 @@ import { loadApiConfig, loadEnvironment } from '@intellidocqe/config';
 import { createLogger } from '@intellidocqe/observability';
 import { createServer } from 'node:http';
 import { createApp } from './app.js';
+import { createLocalArtifactStorage } from '@intellidocqe/artifact-storage';
 
 loadEnvironment();
 
@@ -33,7 +38,18 @@ const runs = db
       hash: hashRun,
     })
   : undefined;
-const server = createServer(createApp(config, logger, documents, runs));
+const server = createServer(
+  createApp(
+    config,
+    logger,
+    documents,
+    runs,
+    db ? createMvpStore(db.database) : undefined,
+    local && process.env.ARTIFACT_STORAGE_DIR
+      ? createLocalArtifactStorage(process.env.ARTIFACT_STORAGE_DIR)
+      : undefined,
+  ),
+);
 
 server.requestTimeout = 30000;
 server.headersTimeout = 15000;
