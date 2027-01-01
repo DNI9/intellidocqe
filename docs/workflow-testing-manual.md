@@ -1,24 +1,25 @@
-# End-to-End Workflow Testing Manual
+# End-to-End Manual Run & Testing Guide
 
-This manual explains how to manually trigger, drive, and verify the complete **IntelliDocQE** production workflow from end to end—combining **HTTP API calls** (standing in for your external automation framework), **background worker processing**, and **dashboard UI verification**.
+This manual walks you through manually triggering, observing live, and validating the complete **IntelliDocQE** production workflow—using the **single-call trigger API (`POST /api/v1/triggers`)**, the **background worker**, **live SSE streams**, and the **web dashboard (`apps/web`)**.
 
-> **Core architectural rule:** The external automation framework initiates runs via the API; the backend worker autonomously polls, retrieves the generated PDF, compares it against the pinned approved PDF, and stores findings; the web dashboard (`apps/web`) displays results and manages projects, test cases, linked tags, and approved PDFs. There is no simulator built into the dashboard UI.
+> **Core architectural rule:** External automation makes **one HTTP call per test case** (`POST /api/v1/triggers`) and stops. The backend worker autonomously submits the document-generation request, polls until ready, retrieves and stores the PDF, compares it against the pinned approved PDF, records every lifecycle event, and pushes live updates to the dashboard. There is no simulator inside the dashboard UI.
 
 ---
 
 ## Contents
 
 1. [Workflow overview](#1-workflow-overview)
-2. [Prerequisites and environment startup](#2-prerequisites-and-environment-startup)
-3. [Fast path (optional automated workflow script)](#3-fast-path-optional-automated-workflow-script)
-4. [Generate sample PDFs and log file](#4-generate-sample-pdfs-and-log-file)
+2. [Prerequisites and startup](#2-prerequisites-and-startup)
+3. [Fast path (automated single-call script)](#3-fast-path-automated-single-call-script)
+4. [Generate sample PDFs](#4-generate-sample-pdfs)
 5. [Part A — One-time setup (UI or API)](#5-part-a--one-time-setup-ui-or-api)
-6. [Part B — Match scenario (full non-blocking workflow)](#6-part-b--match-scenario-full-non-blocking-workflow)
-7. [Part C — Mismatch scenario (differences found)](#7-part-c--mismatch-scenario-differences-found)
+6. [Part B — Live single-call trigger (watch Waiting → Done)](#6-part-b--live-single-call-trigger-watch-waiting--done)
+7. [Part C — Match run (using `projectKey` + `caseKey`)](#7-part-c--match-run-using-projectkey--casekey)
 8. [Part D — Expected UI verification guide](#8-part-d--expected-ui-verification-guide)
-9. [Part E — Additional and negative test scenarios](#9-part-e--additional-and-negative-test-scenarios)
-10. [Validation checklist](#10-validation-checklist)
-11. [Troubleshooting and cleanup](#11-troubleshooting-and-cleanup)
+9. [Part E — Verify raw SSE live streams](#9-part-e--verify-raw-sse-live-streams)
+10. [Part F — Negative & edge-case checks](#10-part-f--negative--edge-case-checks)
+11. [Appendix — Legacy multi-call endpoints](#11-appendix--legacy-multi-call-endpoints)
+12. [Validation checklist & cleanup](#12-validation-checklist--cleanup)
 
 ---
 
@@ -27,25 +28,29 @@ This manual explains how to manually trigger, drive, and verify the complete **I
 ```mermaid
 sequenceDiagram
   autonumber
-  participant Caller as External Automation / curl
+  participant Ext as External Automation / curl
   participant API as IntelliDocQE API (:3000)
+  participant DB as PostgreSQL 17
   participant Worker as IntelliDocQE Worker
   participant Docs as local-documents/
   participant UI as Web Dashboard (:5173)
 
-  Caller->>API: Create batch, scenario run, attempt & step result
-  Caller->>API: Create document request & queue comparison (pinned to approved PDF v1)
-  API-->>Caller: 201 Created (comparison status: queued)
-  Caller->>API: Finish attempt as "passed" immediately (non-blocking)
-  Caller->>API: Append event, upload evidence, finish batch
+  UI->>API: Subscribe SSE (/reports/projects/:id/stream)
+  Ext->>API: POST /api/v1/triggers (1 call + optional payload)
+  API->>DB: Tx: resolve test case + baseline, create batch/run/attempt/doc req/comparison + workflow.triggered
+  API-->>Ext: 201 Created (automationStatus: passed, comparisonStatus: queued)
+  Worker->>DB: Claim leased job (includes payload artifact)
+  Worker->>Docs: submit() (pending → submitted, logs document.submitted)
+  Worker->>DB: Poll & log throttled document.waiting
+  API-->>UI: Live push: Waiting for PDF = 1 + Activity Log
   Note over Docs: External system finishes generating PDF
   Docs-->>Worker: Atomic rename (.tmp → .pdf) makes PDF READY
-  Worker->>API: Claims lease, fetches PDF, compares against pinned v1
-  Worker->>API: Saves verdict (match / mismatch), findings & report artifact
-  UI->>API: Displays separate Test result, PDF check & Match result
+  Worker->>DB: Retrieve PDF, log document.retrieved & comparison.started
+  Worker->>DB: Compare vs pinned approved PDF, save findings/report & comparison.completed
+  API-->>UI: Live push: Done + Matched / Differences found + diff excerpts
 ```
 
-**Always tracked separately** (never merged into one status):
+**Always tracked separately** (never collapsed into one status):
 
 | Concept                | API Field           | UI Label         | Example Values                                                |
 | ---------------------- | ------------------- | ---------------- | ------------------------------------------------------------- |
@@ -53,24 +58,20 @@ sequenceDiagram
 | Worker execution state | `comparisonStatus`  | **PDF check**    | `Queued`, `Waiting`, `Running`, `Done`, `Failed`, `Timed out` |
 | Comparison outcome     | `comparisonVerdict` | **Match result** | `Matched`, `Differences found` _(or `—` before done)_         |
 
-A test run **can** have **Test result: `Passed`**, **PDF check: `Done`**, and **Match result: `Differences found`**. That is expected behavior when the automated step triggered document generation successfully and handed off PDF validation asynchronously.
-
 ---
 
-## 2. Prerequisites and environment startup
+## 2. Prerequisites and startup
 
-You need **Node.js >= 22**, **npm >= 10**, **Docker** (Compose v2), `curl`, and optionally `jq` (for parsing IDs cleanly in the shell).
+You need **Node.js >= 22**, **npm >= 10**, **Docker** (Compose v2), `curl`, and optionally `jq`.
 
-### 2.1 Install dependencies and configure `.env`
-
-From the repository root:
+### 2.1 Configure `.env`
 
 ```sh
 npm ci
 cp .env.example .env
 ```
 
-Uncomment these three lines in `.env` (keep `HOST=127.0.0.1` and `NODE_ENV=development` — unauthenticated `v1` routes, `/docs`, and local document retrieval are disabled in production or on non-loopback hosts):
+Uncomment these lines in `.env` (keep `HOST=127.0.0.1` and `NODE_ENV=development` — unauthenticated `v1` routes, `/docs`, and local document retrieval are disabled in production or on non-loopback hosts):
 
 ```env
 DATABASE_URL=postgresql://intellidocqe:local_dev_only@127.0.0.1:5433/intellidocqe_dev
@@ -78,7 +79,7 @@ ARTIFACT_STORAGE_DIR=./local-artifacts
 LOCAL_DOCUMENT_API_ENABLED=true
 ```
 
-### 2.2 Start PostgreSQL, run migrations, and create folders
+### 2.2 Start PostgreSQL and run migrations
 
 ```sh
 docker compose --profile local-db up -d --wait db pgadmin
@@ -88,21 +89,15 @@ mkdir -p local-documents local-artifacts
 
 ### 2.3 Start API, worker, and web dashboard
 
-Terminal 1 (API + worker):
+Use faster polling (`WORKER_POLL_INTERVAL_MS=500`) so live status transitions are snappy while testing:
 
-```sh
-npm run dev
-```
+- **Terminal 1 (API):** `npm run dev:api`
+- **Terminal 2 (Worker):** `WORKER_POLL_INTERVAL_MS=500 npm run dev:worker`
+- **Terminal 3 (Web UI):** `npm run dev:web`
 
-_(Optional: shorten polling for faster manual feedback by running `WORKER_POLL_INTERVAL_MS=500 npm run dev:worker` and `npm run dev:api` in separate terminals.)_
+_(Or run API + worker together with `npm run dev`.)_
 
-Terminal 2 (Web dashboard):
-
-```sh
-npm run dev:web
-```
-
-### 2.4 Verify everything is online
+### 2.4 Verify readiness
 
 ```sh
 curl -s http://127.0.0.1:3000/health | jq
@@ -112,30 +107,29 @@ curl -s http://127.0.0.1:3000/ready | jq
 # Expected: { "status": "ready", "database": "ok", "storage": "ok" }
 ```
 
-In a browser, open `http://127.0.0.1:5173`.
-
-- **Expected UI:** Top-right status pill shows green **Online**. Clicking it opens **System status** showing **Server: `Online`**, **Database: `Healthy`**, **File storage: `Healthy`**, and the **Scalar UI (`/docs`)** button (no `OpenAPI` button).
+Open `http://127.0.0.1:5173`. Top-right status pill should show green **Online**. Clicking it opens **System status** (`Online`, Database `Healthy`, File storage `Healthy`, and the **Scalar UI (`/docs`)** link).
 
 ---
 
-## 3. Fast path (optional automated workflow script)
+## 3. Fast path (automated single-call script)
 
-To verify the entire backend workflow and seed realistic match + mismatch data in one command (before inspecting the UI), run:
+To verify the entire single-call workflow and seed match + mismatch runs in one command:
 
 ```sh
 npm run test:workflow -- --keep
 ```
 
-- Runs [`scripts/workflow-e2e.mjs`](../scripts/workflow-e2e.mjs) outside `apps/web`: creates a project (`Billing Portal Demo`), section, test case, linked tag (`@invoice_pdf`), approved PDF (`v1`), runs both a **match** and **mismatch** non-blocking workflow, waits for the worker, asserts HTTP statuses and report excerpts (`$125.00` vs `$199.00`), and prints JSON containing direct dashboard URLs.
-- Omit `--keep` to run it as a self-cleaning check (archives the created project/baseline and removes generated PDFs from `local-documents/`).
+Runs [`scripts/workflow-e2e.mjs`](../scripts/workflow-e2e.mjs):
 
-To practice every step manually instead, continue to **Section 4**.
+- Creates project (`Billing Portal Demo`), section, test case, linked tag (`@invoice_pdf`), and approved PDF (`v1`).
+- Fires **one `POST /api/v1/triggers` call** per scenario (and verifies `200 OK` idempotent replay).
+- Asserts `document_requests.status === 'submitted'` and `summary.comparison.waiting >= 1` **before** publishing the PDF.
+- Atomically publishes matching (`$125.00`) and mismatching (`$199.00`) PDFs and asserts final verdicts, 6+ durable `execution_events` per attempt, `documentAttempts`, project events, and report JSON excerpts.
+- Prints direct URLs for the dashboard. Omit `--keep` to clean up automatically.
 
 ---
 
-## 4. Generate sample PDFs and log file
-
-Run this from the repository root to create three valid PDFs and a sample log file inside an ignored scratch folder (`tmp-manual-test/`):
+## 4. Generate sample PDFs
 
 ```sh
 mkdir -p tmp-manual-test
@@ -170,48 +164,28 @@ fs.writeFileSync("tmp-manual-test/invoice-mismatch.pdf", makePdf([
   "Customer: Acme Corp",
   "Total Due: $199.00",
 ]));
-fs.writeFileSync("tmp-manual-test/execution.log", "Automation run log: PDF handoff completed.\n");
-console.log("Sample files ready in tmp-manual-test/");
+console.log("Sample PDFs ready in tmp-manual-test/");
 '
 ```
-
-_(Delete `tmp-manual-test/` during cleanup in Section 11.)_
 
 ---
 
 ## 5. Part A — One-time setup (UI or API)
 
-Export base URLs and a unique suffix in the terminal you will use for `curl`:
+Export base URL and suffix in your shell:
 
 ```sh
 export API="http://127.0.0.1:3000"
 export SUFFIX="$(date +%s)"
+export PROJECT_KEY="MANUAL_${SUFFIX}"
 ```
 
-You can complete setup **either** through the dashboard UI **or** via `curl`. The `curl` commands below capture the IDs needed for Parts B and C.
-
 ### 5.1 Create Project, Section Level, Section, Test Case, and Linked Tag
-
-**Via UI (optional walkthrough):**
-
-1. Open **Overview** (`/`) → click **New project** (or **Create project** on empty state).
-   - Enter **Project name**: `Manual Billing QA`. _(The key is auto-generated; expand **Advanced** only if you want a custom key.)_
-   - **Expected UI:** Project is auto-selected in the top bar dropdown.
-2. Open **Test Cases** (`/catalog`) → **Sections & Cases** tab:
-   - Click **Add level** → **Level name**: `Module`, **Level order**: `1` → **Save level**.
-   - Click **Add section** → **Section name**: `Invoices`, **Level**: `Module` → **Save section**.
-   - Click **Add test case** → **Test case name**: `Monthly invoice matches approved PDF`, **Section**: `Invoices` → **Save test case**.
-   - **Expected UI:** `Invoices` appears under **Sections**; `Monthly invoice matches approved PDF` appears under **Test cases** with status **Active** (no raw UUID columns).
-3. Switch to **Linked tags** tab → click **Link tag**:
-   - **Test case**: `Monthly invoice matches approved PDF`, **Tag**: `@invoice_pdf`, **Framework**: `cucumber-jvm`, **Scenario name**: `invoice.monthly.pdf`, **Repository**: `acme/billing-tests` → **Link tag**.
-   - **Expected UI:** Row appears showing the test case, `@invoice_pdf`, scenario name, and `cucumber-jvm`.
-
-**Via API (exports IDs for subsequent steps):**
 
 ```sh
 PROJECT_ID=$(curl -sS -X POST "$API/api/v1/mvp/projects" \
   -H "Content-Type: application/json" \
-  -d "{\"project_key\":\"MANUAL_${SUFFIX}\",\"name\":\"Manual Billing QA\"}" | jq -r '.id')
+  -d "{\"project_key\":\"$PROJECT_KEY\",\"name\":\"Manual Billing QA\"}" | jq -r '.id')
 
 LEVEL_ID=$(curl -sS -X POST "$API/api/v1/mvp/project_node_types" \
   -H "Content-Type: application/json" \
@@ -228,23 +202,11 @@ CASE_ID=$(curl -sS -X POST "$API/api/v1/mvp/test_cases" \
 curl -sS -X POST "$API/api/v1/mvp/automation_bindings" \
   -H "Content-Type: application/json" \
   -d "{\"test_case_id\":\"$CASE_ID\",\"framework\":\"cucumber-jvm\",\"repository\":\"acme/billing-tests\",\"scenario_key\":\"invoice.monthly.pdf\",\"tag\":\"@invoice_pdf\"}" | jq
-
-echo "PROJECT_ID=$PROJECT_ID NODE_ID=$NODE_ID CASE_ID=$CASE_ID"
 ```
 
-- **Expected HTTP:** Each `POST` returns `201 Created`.
+_(You can also create all of these directly in the UI under **Overview → New project** and **Test Cases**.)_
 
-### 5.2 Create an Approved PDF (Baseline) and upload `v1`
-
-**Via UI (optional walkthrough):**
-
-1. Open **Approved PDFs** (`/baselines`) → click **New approved PDF**.
-   - **Name**: `Monthly invoice template`, **Project**: `Manual Billing QA`, **Document type**: `invoice` → **Create**.
-2. On **Approved PDF Details** (`/baselines/:id`):
-   - Under **Upload a new PDF version**, select `tmp-manual-test/golden-v1.pdf` and click **Upload version** (leave **Version number** blank to auto-assign `v1`).
-   - **Expected UI:** **Version history** lists `v1`, file size, approval timestamp, preview (eye) and download icons (no `Version ID` or `SHA-256` columns). **Preview · v1** renders the PDF inline.
-
-**Via API (exports `$BASELINE_ID` and `$BASELINE_VERSION_ID`):**
+### 5.2 Create Approved PDF and upload `v1`
 
 ```sh
 BASELINE_ID=$(curl -sS -X POST "$API/api/v1/baselines" \
@@ -255,457 +217,331 @@ BASELINE_VERSION_ID=$(curl -sS -X POST "$API/api/v1/baselines/${BASELINE_ID}/ver
   -H "Content-Type: application/pdf" \
   --data-binary "@tmp-manual-test/golden-v1.pdf" | jq -r '.version.id')
 
-echo "BASELINE_ID=$BASELINE_ID BASELINE_VERSION_ID=$BASELINE_VERSION_ID"
+echo "PROJECT_ID=$PROJECT_ID CASE_ID=$CASE_ID BASELINE_ID=$BASELINE_ID BASELINE_VERSION_ID=$BASELINE_VERSION_ID"
 ```
-
-- **Expected HTTP:** Both return `201 Created`. Refresh `/baselines` to see `Monthly invoice template` with `1` version (`v1`) and status **Active**.
 
 ---
 
-## 6. Part B — Match scenario (full non-blocking workflow)
+## 6. Part B — Live single-call trigger (watch Waiting → Done)
 
-This section simulates an automation test that triggers PDF generation, hands off comparison to IntelliDocQE, and marks itself **Passed** immediately **before** the generated PDF is even written to disk.
+### Step 1: Open the dashboard **before** firing the trigger
 
-### Step 1: Create execution batch
+1. Open `http://127.0.0.1:5173/` and select **Manual Billing QA** in the top-bar dropdown.
+2. Confirm the green **Live** dot is visible.
+3. Optionally open **Test Runs** (`/runs`) in a second tab to watch the live summary bar update simultaneously.
 
-```sh
-MATCH_BATCH_ID=$(curl -sS -X POST "$API/api/v1/mvp/execution_batches" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"project_id\": \"$PROJECT_ID\",
-    \"external_run_id\": \"nightly-match-${SUFFIX}\",
-    \"framework\": \"cucumber-jvm\",
-    \"environment\": \"qa\",
-    \"git_commit\": \"abc1234\"
-  }" | jq -r '.id')
-echo "MATCH_BATCH_ID=$MATCH_BATCH_ID"
-```
+### Step 2: Send **one** trigger request (without publishing the PDF yet)
 
-- **Expected HTTP:** `201 Created` (`status: "running"`).
-
-### Step 2: Create scenario run
+This resolves the test case by `binding` (`framework + repository + tag`), resolves the unique active approved PDF for `documentType: "invoice"`, stores `payload` immutably as an artifact, closes the auto-created batch immediately with `passed`, and queues the worker job:
 
 ```sh
-MATCH_SCENARIO_RUN_ID=$(curl -sS -X POST "$API/api/v1/mvp/scenario_runs" \
+MIS_DOC_ID="manual-live-${SUFFIX}"
+MIS_KEY="manual-live-key-${SUFFIX}"
+
+RESP=$(curl -sS -X POST "$API/api/v1/triggers" \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $MIS_KEY" \
   -d "{
-    \"project_id\": \"$PROJECT_ID\",
-    \"batch_id\": \"$MATCH_BATCH_ID\",
-    \"test_case_id\": \"$CASE_ID\",
-    \"example_key\": \"match-row\",
-    \"external_execution_id\": \"exec-match-${SUFFIX}\",
-    \"tags\": [\"@invoice_pdf\"]
-  }" | jq -r '.id')
-echo "MATCH_SCENARIO_RUN_ID=$MATCH_SCENARIO_RUN_ID"
+    \"binding\": {
+      \"framework\": \"cucumber-jvm\",
+      \"repository\": \"acme/billing-tests\",
+      \"tag\": \"@invoice_pdf\"
+    },
+    \"environment\": \"staging\",
+    \"documentType\": \"invoice\",
+    \"sourceReference\": \"$MIS_DOC_ID\",
+    \"exampleKey\": \"live-mismatch\",
+    \"timeoutSeconds\": 300,
+    \"steps\": [
+      {
+        \"sequenceNo\": 1,
+        \"name\": \"Trigger monthly invoice PDF\",
+        \"status\": \"passed\",
+        \"durationMs\": 340
+      }
+    ],
+    \"payload\": {
+      \"invoiceNumber\": \"INV-LIVE-001\",
+      \"customer\": \"Acme Corp\"
+    }
+  }")
+
+echo "$RESP" | jq
+MIS_ATTEMPT_ID=$(echo "$RESP" | jq -r '.attemptId')
+MIS_CMP_ID=$(echo "$RESP" | jq -r '.comparisonRunId')
 ```
 
-- **Expected HTTP:** `201 Created`.
+- **Expected HTTP:** `201 Created`, `Location: /api/v1/reports/attempts/<attemptId>`, `reused: false`, `automationStatus: "passed"`, `batchStatus: "passed"`, `documentRequestStatus: "pending"`, `comparisonStatus: "queued"`.
 
-### Step 3: Start scenario attempt
+### Step 3: Observe live **Waiting** state (do not refresh)
+
+Within ~1–2 seconds (without refreshing the browser):
+
+- **Overview (`/`):**
+  - **PDFs checked:** `1` (`0 running · 1 waiting for PDF · 0 done · 0 issues`).
+  - **Live activity** panel shows plain-language entries:
+    - _Waiting for generated PDF_
+    - _Document generation requested_
+    - _Test run triggered_
+- **Test Runs (`/runs`):**
+  - Live summary bar shows **`0` Running · `1` Waiting for PDF · `0` Done · `0` Matched · `0` Differences found · `0` Issues**.
+  - Top row (`live-mismatch`, `staging`) shows **Test result: `Passed`**, **PDF check: `Waiting`**, **Match result: `—`**.
+- **Test Run Details (`/attempts/$MIS_ATTEMPT_ID`):**
+  - Opens directly on the read-only **Activity Log** tab (no input box or append form).
+  - Click **Details** on any event to expand its safe metadata JSON (e.g., `pollAttempts`, `sourceReference`).
+  - Click **Generated PDFs** tab: **Mode** shows `Request & fetch`, **Status** shows `Requested`, and **Delivery attempts** lists `Request PDF` (`Success`) and `Check status` (`Pending`).
+
+### Step 4: Publish the mismatching PDF atomically
+
+Leave the **Activity Log** tab open and run:
 
 ```sh
-MATCH_ATTEMPT_ID=$(curl -sS -X POST "$API/api/v1/mvp/scenario_attempts" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"scenario_run_id\": \"$MATCH_SCENARIO_RUN_ID\",
-    \"attempt_number\": 1
-  }" | jq -r '.id')
-echo "MATCH_ATTEMPT_ID=$MATCH_ATTEMPT_ID"
+cp tmp-manual-test/invoice-mismatch.pdf "local-documents/${MIS_DOC_ID}.pdf.tmp"
+mv "local-documents/${MIS_DOC_ID}.pdf.tmp" "local-documents/${MIS_DOC_ID}.pdf"
 ```
 
-- **Expected HTTP:** `201 Created` (`status: "running"`).
+### Step 5: Observe live completion (do not refresh)
 
-### Step 4: Record step result
+Within ~2 seconds:
+
+- Header pills flip to **Test: `Passed`** and **PDF: `Differences found`**.
+- **Activity Log** appends:
+  - _Generated PDF received_
+  - _Comparing PDF against approved version_
+  - _Comparison finished — Differences found_
+- **Generated PDFs** tab flips to **Status: `Ready`** and adds `Download PDF` (`Success`) under **Delivery attempts**.
+- **Files** tab shows `2` attachments (`PDF document` and `Comparison report`).
+- Click **View PDF comparison**:
+  - **Approved PDF (Expected):** `Total Due: $125.00`
+  - **Generated PDF (Actual):** `Total Due: $199.00`
+  - **Differences (1):** Page `1`, Severity `High`, **Text difference**.
+- **Overview** & **Test Runs** live summary bar automatically update to `0 waiting for PDF · 1 done · 1 with diffs`.
+
+Verify via API:
 
 ```sh
-curl -sS -X POST "$API/api/v1/mvp/step_results" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"attempt_id\": \"$MATCH_ATTEMPT_ID\",
-    \"sequence_no\": 1,
-    \"name\": \"Trigger monthly invoice PDF generation\",
-    \"status\": \"passed\",
-    \"duration_ms\": 420
-  }" | jq
+curl -sS "$API/api/v1/reports/attempts/${MIS_ATTEMPT_ID}/events?limit=20" | jq '.items[] | {eventType, occurredAt, safeMetadata}'
+curl -sS "$API/api/v1/reports/comparisons/${MIS_CMP_ID}" | jq '{comparisonStatus, comparisonVerdict, findingsTotal, failureCode}'
 ```
 
-- **Expected HTTP:** `201 Created`.
+---
 
-### Step 5: Create document request
+## 7. Part C — Match run (using `projectKey` + `caseKey`)
+
+You can also resolve the test case using `projectKey` + `caseKey` (or `testCaseId`) and pin an explicit `baselineVersionId` (or `baselineId` + optional `baselineVersion`):
 
 ```sh
 MATCH_DOC_ID="manual-match-${SUFFIX}"
-DEADLINE=$(node -e 'console.log(new Date(Date.now() + 600_000).toISOString())')
 
-MATCH_DOC_REQ_ID=$(curl -sS -X POST "$API/api/v1/mvp/document_requests" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"attempt_id\": \"$MATCH_ATTEMPT_ID\",
-    \"request_key\": \"req-match\",
-    \"document_type\": \"invoice\",
-    \"source_type\": \"local\",
-    \"source_reference\": \"$MATCH_DOC_ID\",
-    \"mode\": \"fetch-only\",
-    \"deadline_at\": \"$DEADLINE\"
-  }" | jq -r '.id')
-echo "MATCH_DOC_ID=$MATCH_DOC_ID MATCH_DOC_REQ_ID=$MATCH_DOC_REQ_ID"
-```
-
-- **Expected HTTP:** `201 Created` (`status: "pending"`).
-
-### Step 6: Queue comparison run (pinned to approved PDF `v1`)
-
-```sh
-MATCH_CMP_ID=$(curl -sS -X POST "$API/api/v1/comparison-runs" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: manual-match-key-${SUFFIX}" \
-  -d "{
-    \"baselineVersionId\": \"$BASELINE_VERSION_ID\",
-    \"source\": { \"type\": \"local\", \"documentId\": \"$MATCH_DOC_ID\" },
-    \"comparisonOptions\": { \"ignoreWhitespace\": false },
-    \"timeoutSeconds\": 120,
-    \"scenarioAttemptId\": \"$MATCH_ATTEMPT_ID\",
-    \"documentRequestId\": \"$MATCH_DOC_REQ_ID\"
-  }" | jq -r '.id')
-echo "MATCH_CMP_ID=$MATCH_CMP_ID"
-```
-
-- **Expected HTTP:** `201 Created` with `status: "queued"` and `verdict: null`. Response includes `Location: /api/v1/comparison-runs/<id>`.
-
-### Step 7: Finish attempt immediately (non-blocking)
-
-```sh
-curl -sS -X POST "$API/api/v1/mvp/scenario_attempts/${MATCH_ATTEMPT_ID}/finish" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"passed","duration_ms":510}' | jq
-```
-
-- **Expected HTTP:** `200 OK` (`status: "passed"`).
-- **Check UI right now:** Refresh **Test Runs** (`/runs`). You should see **Test result: `Passed`**, **PDF check: `Waiting`** (or `Queued`), and **Match result: `—`**. This confirms the test does not block on PDF generation or comparison.
-
-### Step 8: Append execution event (allowed after attempt finishes)
-
-```sh
-curl -sS -X POST "$API/api/v1/mvp/execution_events" \
-  -H "Content-Type: application/json" \
-  -d "{
-    \"attempt_id\": \"$MATCH_ATTEMPT_ID\",
-    \"event_key\": \"evt-handoff-${SUFFIX}\",
-    \"event_type\": \"comparison.queued\",
-    \"safe_metadata\": { \"note\": \"non-blocking handoff verified\" }
-  }" | jq
-```
-
-- **Expected HTTP:** `201 Created`.
-
-### Step 9: Upload evidence attached to the attempt
-
-```sh
-curl -sS -X POST "$API/api/v1/mvp/evidence-upload/attempt/${MATCH_ATTEMPT_ID}?kind=log" \
-  -H "Content-Type: text/plain" \
-  --data-binary "@tmp-manual-test/execution.log" | jq
-```
-
-_(You can also attach evidence to `document-request` or `comparison-run` by replacing `attempt` and the ID. Supported `kind` values: `pdf`, `report`, `screenshot`, `log`, `payload`, `other`.)_
-
-- **Expected HTTP:** `201 Created` with `artifact.sha256` and `artifact.sizeBytes`.
-
-### Step 10: Finish execution batch
-
-```sh
-curl -sS -X POST "$API/api/v1/mvp/execution_batches/${MATCH_BATCH_ID}/finish" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"passed"}' | jq
-```
-
-- **Expected HTTP:** `200 OK` (`status: "passed"`).
-
-### Step 11: Publish generated PDF atomically
-
-First confirm the local document endpoint reports `PENDING`:
-
-```sh
-curl -sS "$API/api/v1/documents/${MATCH_DOC_ID}/status" | jq
-# Expected: { "documentId": "...", "source": "local", "status": "PENDING" }
-```
-
-Write to a `.tmp` file first and atomically rename into place (prevents the worker from reading a partial PDF):
-
-```sh
+# Pre-publish PDF to also verify connector submit() returning status: "ready"
 cp tmp-manual-test/golden-v1.pdf "local-documents/${MATCH_DOC_ID}.pdf.tmp"
 mv "local-documents/${MATCH_DOC_ID}.pdf.tmp" "local-documents/${MATCH_DOC_ID}.pdf"
 
-curl -sS "$API/api/v1/documents/${MATCH_DOC_ID}/status" | jq
-# Expected: { "documentId": "...", "source": "local", "status": "READY" }
-```
-
-### Step 12: Verify worker completion via API
-
-Wait a few seconds for the worker to poll, retrieve, and compare:
-
-```sh
-curl -sS "$API/api/v1/reports/comparisons/${MATCH_CMP_ID}" | jq '{comparisonStatus, comparisonVerdict, findingsTotal, failureCode}'
-```
-
-- **Expected JSON:**
-  ```json
-  {
-    "comparisonStatus": "completed",
-    "comparisonVerdict": "match",
-    "findingsTotal": 0,
-    "failureCode": null
-  }
-  ```
-
----
-
-## 7. Part C — Mismatch scenario (differences found)
-
-Run a second batch where the generated PDF differs on the `Total Due` line (`$199.00` instead of `$125.00`):
-
-```sh
-MIS_DOC_ID="manual-mismatch-${SUFFIX}"
-DEADLINE=$(node -e 'console.log(new Date(Date.now() + 600_000).toISOString())')
-
-MIS_BATCH_ID=$(curl -sS -X POST "$API/api/v1/mvp/execution_batches" \
+MATCH_RESP=$(curl -sS -X POST "$API/api/v1/triggers" \
   -H "Content-Type: application/json" \
-  -d "{\"project_id\":\"$PROJECT_ID\",\"external_run_id\":\"nightly-mismatch-${SUFFIX}\",\"framework\":\"cucumber-jvm\",\"environment\":\"qa\"}" | jq -r '.id')
+  -H "Idempotency-Key: manual-match-key-${SUFFIX}" \
+  -d "{
+    \"projectKey\": \"$PROJECT_KEY\",
+    \"caseKey\": \"TC_MONTHLY_INVOICE\",
+    \"baselineVersionId\": \"$BASELINE_VERSION_ID\",
+    \"environment\": \"qa\",
+    \"documentType\": \"invoice\",
+    \"sourceReference\": \"$MATCH_DOC_ID\",
+    \"exampleKey\": \"match-row\"
+  }")
 
-MIS_SCENARIO_RUN_ID=$(curl -sS -X POST "$API/api/v1/mvp/scenario_runs" \
-  -H "Content-Type: application/json" \
-  -d "{\"project_id\":\"$PROJECT_ID\",\"batch_id\":\"$MIS_BATCH_ID\",\"test_case_id\":\"$CASE_ID\",\"example_key\":\"mismatch-row\",\"external_execution_id\":\"exec-mismatch-${SUFFIX}\",\"tags\":[\"@invoice_pdf\"]}" | jq -r '.id')
-
-MIS_ATTEMPT_ID=$(curl -sS -X POST "$API/api/v1/mvp/scenario_attempts" \
-  -H "Content-Type: application/json" \
-  -d "{\"scenario_run_id\":\"$MIS_SCENARIO_RUN_ID\",\"attempt_number\":1}" | jq -r '.id')
-
-curl -sS -X POST "$API/api/v1/mvp/step_results" \
-  -H "Content-Type: application/json" \
-  -d "{\"attempt_id\":\"$MIS_ATTEMPT_ID\",\"sequence_no\":1,\"name\":\"Trigger monthly invoice PDF generation\",\"status\":\"passed\",\"duration_ms\":390}" > /dev/null
-
-MIS_DOC_REQ_ID=$(curl -sS -X POST "$API/api/v1/mvp/document_requests" \
-  -H "Content-Type: application/json" \
-  -d "{\"attempt_id\":\"$MIS_ATTEMPT_ID\",\"request_key\":\"req-mismatch\",\"document_type\":\"invoice\",\"source_type\":\"local\",\"source_reference\":\"$MIS_DOC_ID\",\"mode\":\"fetch-only\",\"deadline_at\":\"$DEADLINE\"}" | jq -r '.id')
-
-MIS_CMP_ID=$(curl -sS -X POST "$API/api/v1/comparison-runs" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: manual-mismatch-key-${SUFFIX}" \
-  -d "{\"baselineVersionId\":\"$BASELINE_VERSION_ID\",\"source\":{\"type\":\"local\",\"documentId\":\"$MIS_DOC_ID\"},\"comparisonOptions\":{\"ignoreWhitespace\":false},\"timeoutSeconds\":120,\"scenarioAttemptId\":\"$MIS_ATTEMPT_ID\",\"documentRequestId\":\"$MIS_DOC_REQ_ID\"}" | jq -r '.id')
-
-curl -sS -X POST "$API/api/v1/mvp/scenario_attempts/${MIS_ATTEMPT_ID}/finish" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"passed","duration_ms":480}' > /dev/null
-
-curl -sS -X POST "$API/api/v1/mvp/execution_batches/${MIS_BATCH_ID}/finish" \
-  -H "Content-Type: application/json" \
-  -d '{"status":"passed"}' > /dev/null
-
-# Publish differing PDF atomically
-cp tmp-manual-test/invoice-mismatch.pdf "local-documents/${MIS_DOC_ID}.pdf.tmp"
-mv "local-documents/${MIS_DOC_ID}.pdf.tmp" "local-documents/${MIS_DOC_ID}.pdf"
-
-# Wait ~3 seconds, then check outcome
+echo "$MATCH_RESP" | jq
+MATCH_CMP_ID=$(echo "$MATCH_RESP" | jq -r '.comparisonRunId')
 sleep 3
-curl -sS "$API/api/v1/reports/comparisons/${MIS_CMP_ID}" | jq '{comparisonStatus, comparisonVerdict, findingsTotal, findings}'
+curl -sS "$API/api/v1/reports/comparisons/${MATCH_CMP_ID}" | jq '{comparisonStatus, comparisonVerdict, findingsTotal}'
 ```
 
-- **Expected JSON:** `comparisonStatus: "completed"`, `comparisonVerdict: "mismatch"`, `findingsTotal: 1`, with a finding of `severity: "error"` and `category: "text_mismatch"`.
-
-Check the project summary rollup API as well:
-
-```sh
-curl -sS "$API/api/v1/reports/projects/${PROJECT_ID}/summary" | jq '{testCaseCount, automation, comparison: {totalComparisons: .comparison.totalComparisons, completed: .comparison.completed, match: .comparison.match, mismatch: .comparison.mismatch, matchRate: .comparison.matchRate}}'
-```
-
-- **Expected JSON:** `testCaseCount: 1`, `automation.passed: 2`, `comparison.completed: 2`, `match: 1`, `mismatch: 1`, `matchRate: 0.5`.
+- **Expected:** `comparisonStatus: "completed"`, `comparisonVerdict: "match"`, `findingsTotal: 0`.
 
 ---
 
 ## 8. Part D — Expected UI verification guide
 
-Open `http://127.0.0.1:5173`, select **Manual Billing QA** in the top-bar dropdown, and verify every screen below.
+Select **Manual Billing QA** in the top-bar dropdown (`http://127.0.0.1:5173`):
 
-### 8.1 Sidebar & navigation
-
-- Exactly **4 primary links**: **Overview**, **Test Runs**, **Approved PDFs**, **Test Cases**, plus **System status** in the footer.
-- Navigating to `http://127.0.0.1:5173/history` automatically redirects to `/runs`.
-
-### 8.2 Overview (`/`)
-
-- **KPI cards:**
-  - **Test cases:** `1` (`1 sections`)
-  - **Tests passed:** `100.0%` (`2 passed · 0 failed · 0 running`)
-  - **PDFs checked:** `2` (`2 done · 0 in progress · 0 issues`)
-  - **PDF match rate:** `50.0%` (`1 matched · 1 with diffs`)
-- Primary button reads **View test runs**.
-- **Results by section:** Shows `Invoices` (`Module`, `1` case, `2` runs, `2` passed, `1` matched, `1` difference, `50.0%`). Clicking `Invoices` opens `/runs?nodeId=...` filtered to that section.
-- **Recent test runs:** Shows both runs with **separate** status badges (`Passed`, `Done`, and `Matched` / `Differences found`).
-
-### 8.3 Test Runs (`/runs`)
-
-- Two tabs: **All Test Runs** (`2`) and **PDF Checks Only** (`2`). No guided workflow simulator, no local PDF probe, no manual comparison creation modal.
-- **Filters (`All Test Runs`):**
-  - Filter **PDF match** = `Differences found` → shows `1` row (`mismatch-row`).
-  - Filter **Environment** = `prod` → shows **No matching test runs** empty state.
-  - Filter **From** / **To** = `2020-01-01` → shows empty state.
-  - Click **Clear filters** → restores both rows.
-- **PDF Checks Only tab:** Lists both document IDs with **Check status: `Done`** and **Match result: `Matched` / `Differences found`**.
-- While a comparison is still `Queued` / `Waiting` / `Running` (up to 25 loaded rows), the page auto-refreshes every 4 seconds until completed.
-
-### 8.4 Test Run Details (`/attempts/:attemptId`)
-
-Click the `mismatch-row` run on **Test Runs**:
-
-- **Strictly read-only:** No `Finish attempt` selector, no document-request transition buttons, no `Events Log` tab, and no upload forms.
-- **Header badges:** `Test: Passed` and `PDF: Differences found` shown separately.
-- **Metadata grid:** `Batch`, `Environment`, `Duration`, `Started`, `Finished` (plus `Test data: vX` only if linked via API).
-- **Tabs:**
-  - **Steps (1):** Shows `Trigger monthly invoice PDF generation` (`Passed`).
-  - **PDF Checks (1):** Shows `Done`, `Differences found`, `1` difference, and **View details** button.
-  - **Generated PDFs (1):** Shows the `source_reference`, `invoice`, and current status (read-only).
-  - **Files:** Shows attached files (e.g., `Log file`, `PDF document`, `Comparison report`) with **Type**, **Size**, **Added**, and **Open** (no `SHA-256` column).
-
-### 8.5 PDF Comparison (`/comparisons/:runId`)
-
-Click **View PDF comparison** on the mismatch run:
-
-- **Header badges:** `Done` and `Differences found`, plus **Download report** button.
-- **Options:** Displays plain-English chip `Ignore whitespace: No`.
-- **Expected vs. Actual:** Renders automatically (no JSON modal needed) with side-by-side cards:
-  - **Approved PDF (Expected):** contains `Total Due: $125.00`.
-  - **Generated PDF (Actual):** contains `Total Due: $199.00`.
-- **Differences (1):** Table shows Page `1`, Severity **`High`**, Type **`Text difference`**, and description. (Severity filter options: `All levels`, `High`, `Warning`, `Note`; page number filter.)
-- **Files:** Lists `PDF document` and `Comparison report` with **Open** links (no `SHA-256` column, no upload form).
-- Open the **match** comparison (`/comparisons/$MATCH_CMP_ID`): **Expected vs. Actual** card is hidden, and **Differences (0)** shows **No differences found — The generated PDF matched the approved PDF.**
-
-### 8.6 Approved PDFs (`/baselines` & `/baselines/:id`)
-
-- Table lists **Name**, **Document type**, **Versions**, **Latest version**, **Status**, **Created** (no `ID`, `Version ID`, or `SHA-256` columns).
-- Detail page shows **Upload a new PDF version**, **Link existing artifact** button, **Archive** button, **Version history**, and **Preview · v1** inline PDF iframe.
-
-### 8.7 Test Cases (`/catalog`)
-
-- Tabs: **Sections & Cases**, **Linked tags**, **Projects** (no `Test Data`, no `Resolve tag` debugger, no UUID columns).
-- Clicking **New project**, **Add level**, **Add section**, or **Add test case** shows only the human-friendly fields by default; optional key overrides sit under **Advanced**.
-
-### 8.8 Responsive check (mobile `390×844`)
-
-- Resize the browser to ~`390px` wide: hamburger menu button appears in the top bar; opening it shows the left drawer over a darkened/blurred backdrop; tapping outside or clicking `×` closes it; resizing back to desktop hides the hamburger button.
+| Screen                                  | What to verify                                                                                                                                                                                                                                                                    |
+| --------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Sidebar**                             | Exactly 4 links (**Overview**, **Test Runs**, **Approved PDFs**, **Test Cases**) + **System status** footer.                                                                                                                                                                      |
+| **Overview (`/`)**                      | Green **Live** dot; **Test cases: `1`**; **Tests passed: `100.0%`**; **PDFs checked: `2`** (`0 running · 0 waiting for PDF · 2 done · 0 issues`); **PDF match rate: `50.0%`** (`1 matched · 1 with diffs`); **Live activity** panel with latest events linked to `/attempts/:id`. |
+| **Test Runs (`/runs`)**                 | Live summary bar (`0 Running · 0 Waiting for PDF · 2 Done · 1 Matched · 1 Differences found · 0 Issues`). Filters (`Environment`, `Test result`, `PDF match`, `From`, `To`) work without breaking live counts.                                                                    |
+| **Test Run Details (`/attempts/:id`)**  | Read-only **Activity Log** tab (expandable `Details`, no append form), **Steps**, **PDF Checks**, **Generated PDFs** (with **Mode** and **Delivery attempts**), and **Files**.                                                                                                    |
+| **PDF Comparison (`/comparisons/:id`)** | Side-by-side **Expected vs. Actual** diff card for mismatch run (`$125.00` vs `$199.00`); clean zero-difference state for match run.                                                                                                                                              |
+| **Approved PDFs (`/baselines`)**        | Shows `Monthly invoice template` with `v1` preview and download.                                                                                                                                                                                                                  |
 
 ---
 
-## 9. Part E — Additional and negative test scenarios
+## 9. Part E — Verify raw SSE live streams
 
-Run these to verify backend invariants and edge cases:
-
-### 9.1 Idempotency replay (`200`) and conflict (`409`)
+Project-wide stream (emits `event: snapshot` and `: ping` every `15s`):
 
 ```sh
-# Exact same key + same body → 200 OK with same run ID
-curl -sS -o /dev/null -w "Replay HTTP %{http_code}\n" -X POST "$API/api/v1/comparison-runs" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: manual-match-key-${SUFFIX}" \
-  -d "{\"baselineVersionId\":\"$BASELINE_VERSION_ID\",\"source\":{\"type\":\"local\",\"documentId\":\"$MATCH_DOC_ID\"},\"comparisonOptions\":{\"ignoreWhitespace\":false},\"timeoutSeconds\":120,\"scenarioAttemptId\":\"$MATCH_ATTEMPT_ID\",\"documentRequestId\":\"$MATCH_DOC_REQ_ID\"}"
-
-# Same key + changed options → 409 Conflict
-curl -sS -w "\nConflict HTTP %{http_code}\n" -X POST "$API/api/v1/comparison-runs" \
-  -H "Content-Type: application/json" \
-  -H "Idempotency-Key: manual-match-key-${SUFFIX}" \
-  -d "{\"baselineVersionId\":\"$BASELINE_VERSION_ID\",\"source\":{\"type\":\"local\",\"documentId\":\"$MATCH_DOC_ID\"},\"comparisonOptions\":{\"ignoreWhitespace\":true},\"timeoutSeconds\":120,\"scenarioAttemptId\":\"$MATCH_ATTEMPT_ID\",\"documentRequestId\":\"$MATCH_DOC_REQ_ID\"}"
+timeout 5 curl -sS -N "$API/api/v1/reports/projects/${PROJECT_ID}/stream"
 ```
 
-### 9.2 Missing PDF timeout (`timed_out`)
-
-Queue a standalone comparison run for a document ID that will never be written, with the minimum `timeoutSeconds: 10`:
+Attempt-specific stream (emits `event: update` and `: ping` every `15s`):
 
 ```sh
-TIMEOUT_CMP_ID=$(curl -sS -X POST "$API/api/v1/comparison-runs" \
-  -H "Content-Type: application/json" \
-  -d "{\"baselineVersionId\":\"$BASELINE_VERSION_ID\",\"source\":{\"type\":\"local\",\"documentId\":\"missing-${SUFFIX}\"},\"comparisonOptions\":{\"ignoreWhitespace\":false},\"timeoutSeconds\":10}" | jq -r '.id')
-
-sleep 12
-curl -sS "$API/api/v1/reports/comparisons/${TIMEOUT_CMP_ID}" | jq '{comparisonStatus, comparisonVerdict, failureCode}'
+timeout 5 curl -sS -N "$API/api/v1/reports/attempts/${MIS_ATTEMPT_ID}/stream"
 ```
 
-- **Expected JSON:** `comparisonStatus: "timed_out"`, `comparisonVerdict: null`, non-null `failureCode`.
-- **Expected UI:** Appears under **Test Runs → PDF Checks Only** with badge **`Timed out`**; detail page shows **Why this check did not finish**.
-
-### 9.3 Post-finish immutability (`409` on steps, `201` on events)
+Project events REST endpoint (keyset-paginated):
 
 ```sh
-# Adding a step result to an already-finished attempt is rejected (409)
-curl -sS -w "\nStep after finish HTTP %{http_code}\n" -X POST "$API/api/v1/mvp/step_results" \
-  -H "Content-Type: application/json" \
-  -d "{\"attempt_id\":\"$MATCH_ATTEMPT_ID\",\"sequence_no\":2,\"name\":\"Late step\",\"status\":\"passed\"}"
-
-# Appending an execution event after finish is still allowed (201)
-curl -sS -w "\nEvent after finish HTTP %{http_code}\n" -X POST "$API/api/v1/mvp/execution_events" \
-  -H "Content-Type: application/json" \
-  -d "{\"attempt_id\":\"$MATCH_ATTEMPT_ID\",\"event_key\":\"evt-late-${SUFFIX}\",\"event_type\":\"post.note\"}"
+curl -sS "$API/api/v1/reports/projects/${PROJECT_ID}/events?limit=10" | jq '.items[] | {testCaseName, eventType, environment, occurredAt}'
 ```
-
-### 9.4 Archiving behavior
-
-1. In **Test Cases**, click the archive icon on a test case, then toggle **Show archived**.
-2. Switch to **Linked tags** → click **Link tag** → confirm the archived test case is **excluded** from the **Test case** dropdown.
-3. On **Approved PDFs**, archiving a PDF hides it from the default list until **Include archived** is checked, while past comparison runs remain readable.
-
-### 9.5 Document request status transitions (API)
-
-Optional manual transitions (`submitted`, `ready`, `failed`, `timed_out`) are exposed on `POST /api/v1/mvp/document_requests/:id/finish` with `{ "status": "submitted" }` (valid from `pending`).
-
-### 9.6 Link existing artifact (Approved PDFs)
-
-On **Approved PDF Details** (`/baselines/:id`), click **Link existing artifact** and enter an existing PDF artifact UUID from the API upload response (e.g., `jq '.version.artifactId'`) to register another immutable version without re-uploading bytes.
 
 ---
 
-## 10. Validation checklist
+## 10. Part F — Negative & edge-case checks
 
-| #   | Check                          | Expected                                                                                                                    | Pass? |
-| --- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------- | ----- |
-| 1   | `/ready` & top-bar health chip | `Online` / `Server: Online`, `Database: Healthy`, `File storage: Healthy`, `Scalar UI (/docs)` present, no `OpenAPI` button | ☐     |
-| 2   | Setup via UI/API               | Project, section level, section, test case, linked tag (`@invoice_pdf`), approved PDF `v1` visible cleanly                  | ☐     |
-| 3   | Non-blocking handoff           | Attempt marked `Passed` before PDF exists; UI shows `Passed` + `Waiting`/`Queued` + `—`                                     | ☐     |
-| 4   | Match workflow                 | Worker reaches `Done` + `Matched` with `0` differences                                                                      | ☐     |
-| 5   | Mismatch workflow              | Worker reaches `Done` + `Differences found`; `Expected vs. Actual` shows `$125.00` vs `$199.00` automatically               | ☐     |
-| 6   | Overview KPIs                  | `Test cases: 1`, `Tests passed: 100.0%`, `PDFs checked: 2`, `PDF match rate: 50.0%`                                         | ☐     |
-| 7   | `/history` redirect & filters  | `/history` redirects to `/runs`; Environment, Test result, PDF match, From/To, Clear filters work                           | ☐     |
-| 8   | Read-only Test Run Details     | No mutation/simulator forms; `Steps`, `PDF Checks`, `Generated PDFs`, `Files` tabs clean                                    | ☐     |
-| 9   | Idempotency & immutability     | Replay `200`, conflict `409`, late step `409`, late event `201`                                                             | ☐     |
-| 10  | Missing PDF timeout            | Transitions to `Timed out` after `timeoutSeconds` with reason displayed                                                     | ☐     |
-| 11  | Archiving                      | Archived test case excluded from **Link tag** dropdown; historical runs intact                                              | ☐     |
-| 12  | Mobile drawer (`390×844`)      | Hamburger opens drawer over darkened backdrop; closes cleanly; no topbar truncation                                         | ☐     |
+### 10.1 Idempotent replay (`200 OK`)
+
+Re-send the exact request from Part B with the same `Idempotency-Key`:
+
+```sh
+curl -i -sS -X POST "$API/api/v1/triggers" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $MIS_KEY" \
+  -d "{
+    \"binding\": {\"framework\":\"cucumber-jvm\",\"repository\":\"acme/billing-tests\",\"tag\":\"@invoice_pdf\"},
+    \"environment\": \"staging\",
+    \"documentType\": \"invoice\",
+    \"sourceReference\": \"$MIS_DOC_ID\",
+    \"exampleKey\": \"live-mismatch\",
+    \"timeoutSeconds\": 300,
+    \"steps\": [{\"sequenceNo\":1,\"name\":\"Trigger monthly invoice PDF\",\"status\":\"passed\",\"durationMs\":340}],
+    \"payload\": {\"invoiceNumber\":\"INV-LIVE-001\",\"customer\":\"Acme Corp\"}
+  }"
+```
+
+- **Expected:** `HTTP/1.1 200 OK`, `reused: true`, same `attemptId` & `comparisonRunId`, and `documentRequestStatus: "ready"`.
+
+### 10.2 Idempotency conflict (`409 Conflict`)
+
+Same `Idempotency-Key`, changed `payload` (or changed `steps`, `tags`, `gitCommit`, `ciId`, or `closeBatch`):
+
+```sh
+curl -i -sS -X POST "$API/api/v1/triggers" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $MIS_KEY" \
+  -d "{
+    \"binding\": {\"framework\":\"cucumber-jvm\",\"repository\":\"acme/billing-tests\",\"tag\":\"@invoice_pdf\"},
+    \"environment\": \"staging\",
+    \"documentType\": \"invoice\",
+    \"sourceReference\": \"$MIS_DOC_ID\",
+    \"payload\": {\"invoiceNumber\":\"INV-DIFFERENT\"}
+  }"
+```
+
+- **Expected:** `HTTP/1.1 409 Conflict` with `"code": "IDEMPOTENCY_CONFLICT"`.
+
+### 10.3 Missing test case / missing baseline / missing SSE target (`404`)
+
+```sh
+# Unknown tag -> 404 TEST_CASE_NOT_FOUND
+curl -i -sS -X POST "$API/api/v1/triggers" -H "Content-Type: application/json" \
+  -d '{"binding":{"framework":"cucumber-jvm","repository":"acme/billing-tests","tag":"@does_not_exist"},"documentType":"invoice"}'
+
+# Unknown documentType without baselineId -> 404 BASELINE_NOT_FOUND
+curl -i -sS -X POST "$API/api/v1/triggers" -H "Content-Type: application/json" \
+  -d "{\"projectKey\":\"$PROJECT_KEY\",\"caseKey\":\"TC_MONTHLY_INVOICE\",\"documentType\":\"unknown_doc\"}"
+
+# Unknown project or attempt SSE stream -> 404 NOT_FOUND (closes immediately)
+curl -i -sS "$API/api/v1/reports/projects/00000000-0000-4000-8000-000000000000/stream"
+curl -i -sS "$API/api/v1/reports/attempts/00000000-0000-4000-8000-000000000000/stream"
+```
+
+### 10.4 Ambiguous baseline (`409 BASELINE_AMBIGUOUS`)
+
+Create a second active baseline in the same project with `documentType: "invoice"`, then trigger without `baselineId` or `baselineVersionId`:
+
+```sh
+DUP_BASELINE_ID=$(curl -sS -X POST "$API/api/v1/baselines" \
+  -H "Content-Type: application/json" \
+  -d "{\"name\":\"Second invoice template\",\"projectId\":\"$PROJECT_ID\",\"documentType\":\"invoice\"}" | jq -r '.id')
+
+curl -i -sS -X POST "$API/api/v1/triggers" -H "Content-Type: application/json" \
+  -d "{\"projectKey\":\"$PROJECT_KEY\",\"caseKey\":\"TC_MONTHLY_INVOICE\",\"documentType\":\"invoice\"}"
+# Expected: 409 Conflict with "code": "BASELINE_AMBIGUOUS"
+
+# Archive the duplicate baseline to restore unambiguous auto-resolution
+curl -sS -X POST "$API/api/v1/baselines/${DUP_BASELINE_ID}/archive" > /dev/null
+```
+
+### 10.5 Attempt still `running` with `closeBatch: true`
+
+```sh
+curl -sS -X POST "$API/api/v1/triggers" -H "Content-Type: application/json" \
+  -d "{
+    \"projectKey\": \"$PROJECT_KEY\",
+    \"caseKey\": \"TC_MONTHLY_INVOICE\",
+    \"documentType\": \"invoice\",
+    \"automationStatus\": \"running\",
+    \"closeBatch\": true
+  }" | jq '{automationStatus, batchStatus, comparisonStatus}'
+```
+
+- **Expected:** `automationStatus: "running"`, `batchStatus: "running"` (batch is not prematurely closed as `passed`).
+
+### 10.6 Invalid PDF (`INVALID_PDF`)
+
+Trigger a run with `sourceReference: "manual-bad-${SUFFIX}"`, write `not a pdf` to `local-documents/manual-bad-${SUFFIX}.pdf`, and verify `comparisonStatus: "failed"`, `failureCode: "INVALID_PDF"`, and _Comparison failed (invalid pdf)_ appears in **Activity Log**.
+
+### 10.7 Selector validation (`400`)
+
+Sending neither (or more than one) of `testCaseId`, `binding`, or `projectKey + caseKey`, or sending a short `Idempotency-Key` (`< 8` chars), returns `400 INVALID_REQUEST`.
 
 ---
 
-## 11. Troubleshooting and cleanup
+## 11. Appendix — Legacy multi-call endpoints
 
-### Common issues
+For backward compatibility, the granular endpoints remain mounted under the same loopback non-production gate (see **Scalar UI** at `http://127.0.0.1:3000/docs` or [`docs/openapi.json`](openapi.json)):
 
-- **`404` on `/api/v1/*` or `/docs`:** Confirm `NODE_ENV !== 'production'` and `HOST=127.0.0.1` in `.env`, then restart the API.
-- **Comparison stays `waiting` forever:**
-  - Verify the worker process is running (`npm run dev` or `npm run dev:worker`).
-  - Confirm `LOCAL_DOCUMENT_API_ENABLED=true` is set on the API and `LOCAL_DOCUMENT_DIR` points to the same folder where you moved `.pdf` files.
-  - Check `GET /api/v1/documents/<docId>/status` returns `READY` and the file is a valid PDF (not a symlink or `.tmp` file).
-- **Overview briefly shows `404` after wiping the DB:** `localStorage` may hold the previous project's UUID. Wait for projects to refresh or select the new project in the top-bar dropdown.
-- **Inspecting full request schemas:** Open `http://127.0.0.1:3000/docs` (Scalar UI) to browse and test every endpoint interactively.
-- **Additional backend docs:** See [automation-ingestion-api.md](automation-ingestion-api.md), [baseline-api.md](baseline-api.md), and [release-testing.md](release-testing.md).
+- `POST /api/v1/mvp/execution_batches` → `scenario_runs` → `scenario_attempts` → `step_results` → `document_requests` → `comparison-runs` → `scenario_attempts/:id/finish` → `execution_events` → `evidence-upload` → `execution_batches/:id/finish`.
+- All new production integrations should prefer the single-call `POST /api/v1/triggers` workflow above.
+
+---
+
+## 12. Validation checklist & cleanup
+
+### Checklist
+
+- [ ] `/health` and `/ready` return `ok` / `ready`, UI shows green **Online**.
+- [ ] Single-call `POST /api/v1/triggers` returns `201 Created` with `Location` header.
+- [ ] Before publishing PDF: Overview & Test Runs live bar show **Waiting for PDF: `1`**; **Activity Log** updates live with _Test run triggered → Document generation requested → Waiting for generated PDF_.
+- [ ] **Generated PDFs** shows **Mode: `Request & fetch`**, **Status: `Requested` → `Ready`**, and **Delivery attempts** (`Request PDF`, `Check status`, `Download PDF`).
+- [ ] After atomic PDF publish: UI updates **without refresh** to **Done** + **Differences found** (`$125.00` vs `$199.00`) / **Matched** (`0` findings).
+- [ ] Raw SSE streams emit `event: snapshot` / `event: update` and return `404` for unknown IDs.
+- [ ] Replay returns `200 OK` (`reused: true`), conflicting payload/steps/tags returns `409 IDEMPOTENCY_CONFLICT`, duplicate active baseline returns `409 BASELINE_AMBIGUOUS`, and `automationStatus: "running"` keeps `batchStatus: "running"`.
+
+### Troubleshooting
+
+| Symptom                                                      | Cause / Fix                                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `404` on `/api/v1/triggers` or `/docs`                       | Confirm `NODE_ENV` is not `production` and `HOST=127.0.0.1`.                                                       |
+| `400` mentioning artifact storage on `POST /api/v1/triggers` | Set `ARTIFACT_STORAGE_DIR=./local-artifacts` in `.env` when sending `payload`.                                     |
+| Runs stay `Queued` / `Waiting` forever                       | Ensure the worker process is running (`npm run dev:worker`) with the same `DATABASE_URL` and `LOCAL_DOCUMENT_DIR`. |
+| `Live` dot shows `Auto-refresh`                              | SSE disconnected; UI automatically falls back to `3s` polling and resumes SSE on reconnect.                        |
+| Worker logs `INVALID_PDF`                                    | Always write to `.pdf.tmp` and `mv` to `.pdf` atomically so the worker never reads a partial file.                 |
 
 ### Cleanup
 
-Remove temporary local files created during this manual walkthrough:
-
 ```sh
 rm -rf tmp-manual-test
-rm -f local-documents/manual-match-*.pdf local-documents/manual-mismatch-*.pdf
+rm -f local-documents/manual-*.pdf local-documents/manual-*.pdf.tmp
+curl -sS -X POST "$API/api/v1/mvp/projects/${PROJECT_ID}/archive" > /dev/null
+curl -sS -X POST "$API/api/v1/baselines/${BASELINE_ID}/archive" > /dev/null
 ```
 
-To archive the manual test project and approved PDF via API:
+To reset your local dev database completely (after stopping API/worker):
 
 ```sh
-curl -sS -X POST "$API/api/v1/mvp/projects/${PROJECT_ID}/archive" | jq '.archived_at'
-curl -sS -X POST "$API/api/v1/baselines/${BASELINE_ID}/archive" | jq '.archivedAt'
+docker compose --profile local-db down -v
+docker compose --profile local-db up -d --wait db pgadmin
+npm run db:migrate --workspace=@intellidocqe/persistence
 ```
-
-_(For a completely fresh local database, recreate your disposable DB and rerun `npm run db:migrate --workspace=@intellidocqe/persistence` — do not delete Docker volumes to troubleshoot credentials.)_
