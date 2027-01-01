@@ -1,34 +1,35 @@
-import { Download, RefreshCw, Upload } from 'lucide-react';
+import { ArrowUpRight, Download, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api/client';
-import type {
-  ArtifactKind,
-  ComparisonDetail,
-  FindingSeverity,
-} from '../api/types';
-import { CopyableId } from '../components/CopyableId';
+import type { ComparisonDetail, FindingSeverity } from '../api/types';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
-import { FileDropzone } from '../components/FileDropzone';
 import { StatusPill } from '../components/StatusPill';
-import { useApp } from '../context/AppContext';
-import { formatBytes, formatDateTime } from '../lib/format';
+import {
+  formatBytes,
+  formatDateTime,
+  humanizeArtifactKind,
+  humanizeCategory,
+  humanizeSetting,
+  parseReportDiffs,
+  type ParsedDiffExcerpt,
+} from '../lib/format';
+
+function severityLabel(severity: FindingSeverity): string {
+  if (severity === 'error') return 'High';
+  if (severity === 'warning') return 'Warning';
+  return 'Note';
+}
 
 export function ComparisonDetailPage() {
   const { runId = '' } = useParams();
-  const { toast } = useApp();
-
   const [detail, setDetail] = useState<ComparisonDetail | null>(null);
+  const [diffs, setDiffs] = useState<ParsedDiffExcerpt[]>([]);
   const [severity, setSeverity] = useState<FindingSeverity | ''>('');
   const [pageNo, setPageNo] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const [reportJson, setReportJson] = useState<string | null>(null);
-  const [evKind, setEvKind] = useState<ArtifactKind>('other');
-  const [evFile, setEvFile] = useState<File | null>(null);
-  const [uploading, setUploading] = useState(false);
 
   const load = useCallback(
     async (offset = 0) => {
@@ -36,20 +37,22 @@ export function ComparisonDetailPage() {
       setLoading(true);
       setError(null);
       try {
-        const data = await api.getComparisonDetail(runId, {
+        const res = await api.getComparisonDetail(runId, {
           ...(severity ? { severity } : {}),
-          ...(pageNo.trim() ? { pageNo: Number(pageNo.trim()) } : {}),
-          limit: 100,
+          ...(pageNo ? { pageNo: Number(pageNo) } : {}),
+          limit: 50,
           offset,
         });
         setDetail((prev) =>
           offset > 0 && prev
-            ? { ...data, findings: [...prev.findings, ...data.findings] }
-            : data,
+            ? { ...res, findings: [...prev.findings, ...res.findings] }
+            : res,
         );
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Failed to load comparison run',
+          err instanceof Error
+            ? err.message
+            : 'Could not load PDF comparison details',
         );
       } finally {
         setLoading(false);
@@ -59,7 +62,7 @@ export function ComparisonDetailPage() {
   );
 
   useEffect(() => {
-    void load(0);
+    void load();
   }, [load]);
 
   const active =
@@ -69,73 +72,69 @@ export function ComparisonDetailPage() {
 
   useEffect(() => {
     if (!active) return;
-    const t = setInterval(() => void load(0), 2500);
-    return () => clearInterval(t);
+    const id = setInterval(() => void load(), 3000);
+    return () => clearInterval(id);
   }, [active, load]);
 
-  async function handleViewReport(url: string) {
-    try {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const json = await res.json();
-      setReportJson(JSON.stringify(json, null, 2));
-    } catch (err) {
-      toast(
-        err instanceof Error ? err.message : 'Could not load report',
-        'error',
-      );
+  const reportUrl = detail?.evidence.find(
+    (e) => e.kind === 'report',
+  )?.downloadUrl;
+  const hasMismatch = detail?.comparisonVerdict === 'mismatch';
+
+  useEffect(() => {
+    if (!reportUrl || !hasMismatch) {
+      setDiffs([]);
+      return;
     }
+    let cancelled = false;
+    void api
+      .fetchText(reportUrl)
+      .then((text) => {
+        if (!cancelled) setDiffs(parseReportDiffs(text));
+      })
+      .catch(() => {
+        if (!cancelled) setDiffs([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [reportUrl, hasMismatch]);
+
+  if (error && !detail) {
+    return <ErrorBanner message={error} onRetry={() => void load()} />;
   }
 
-  async function handleUploadEvidence(e: React.FormEvent) {
-    e.preventDefault();
-    if (!evFile) return;
-    setUploading(true);
-    try {
-      await api.uploadEvidence('comparison-run', runId, evKind, evFile);
-      toast('Evidence uploaded');
-      setEvFile(null);
-      await load();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Upload failed', 'error');
-    } finally {
-      setUploading(false);
-    }
-  }
-
-  if (loading && !detail) {
+  if (!detail) {
     return (
       <div className="sheet">
         <div className="empty-state">
-          <p className="empty-desc">Loading comparison…</p>
+          <p className="empty-desc">Loading PDF comparison…</p>
         </div>
       </div>
     );
   }
 
-  if (error || !detail) {
-    return (
-      <ErrorBanner
-        message={error ?? 'Comparison run not found'}
-        onRetry={() => void load()}
-      />
-    );
-  }
-
-  const reportEv = detail.evidence.find((e) => e.kind === 'report');
+  const settingsEntries = Object.entries(detail.settings).map(([k, v]) =>
+    humanizeSetting(k, v),
+  );
+  const diffExcerpts = diffs.filter(
+    (d) => d.expectedExcerpt !== undefined || d.actualExcerpt !== undefined,
+  );
 
   return (
     <>
       <nav className="breadcrumbs" aria-label="Breadcrumb">
-        <Link to="/runs">Runs</Link>
+        <Link to="/runs">Test Runs</Link>
         {detail.scenarioAttemptId ? (
           <>
             <span aria-hidden="true">/</span>
-            <Link to={`/attempts/${detail.scenarioAttemptId}`}>Attempt</Link>
+            <Link to={`/attempts/${detail.scenarioAttemptId}`}>
+              Test Run Details
+            </Link>
           </>
         ) : null}
         <span aria-hidden="true">/</span>
-        <span className="breadcrumb-current mono">{detail.id.slice(0, 8)}</span>
+        <span className="breadcrumb-current">{detail.sourceReference}</span>
       </nav>
 
       <div className="page-header">
@@ -144,19 +143,18 @@ export function ComparisonDetailPage() {
             style={{
               display: 'flex',
               alignItems: 'center',
-              gap: 10,
+              gap: 8,
               flexWrap: 'wrap',
             }}
           >
-            <h1>Comparison {detail.id.slice(0, 8)}</h1>
+            <h1>PDF Comparison</h1>
             <StatusPill status={detail.comparisonStatus} />
             {detail.comparisonVerdict ? (
               <StatusPill status={detail.comparisonVerdict} />
             ) : null}
           </div>
           <p className="page-subtitle">
-            Source <span className="tag-chip">{detail.sourceReference}</span> ·
-            Pinned baseline <CopyableId value={detail.baselineVersionId} />
+            Document <strong>{detail.sourceReference}</strong>
           </p>
         </div>
         <div className="page-actions">
@@ -169,14 +167,15 @@ export function ComparisonDetailPage() {
             <RefreshCw size={14} strokeWidth={1.75} />
             Refresh
           </button>
-          {reportEv ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => void handleViewReport(reportEv.downloadUrl)}
+          {reportUrl ? (
+            <a
+              href={reportUrl}
+              download={`comparison-report-${detail.sourceReference}.json`}
+              className="btn btn-secondary"
             >
-              Inspect report JSON
-            </button>
+              <Download size={14} strokeWidth={1.75} />
+              Download report
+            </a>
           ) : null}
         </div>
       </div>
@@ -184,13 +183,13 @@ export function ComparisonDetailPage() {
       <section className="sheet">
         <div className="sheet-body meta-grid">
           <div className="meta-item">
-            <span className="meta-label">Execution status</span>
+            <span className="meta-label">Check status</span>
             <span className="meta-value">
               <StatusPill status={detail.comparisonStatus} />
             </span>
           </div>
           <div className="meta-item">
-            <span className="meta-label">Verdict</span>
+            <span className="meta-label">Match result</span>
             <span className="meta-value">
               {detail.comparisonVerdict ? (
                 <StatusPill status={detail.comparisonVerdict} />
@@ -200,26 +199,26 @@ export function ComparisonDetailPage() {
             </span>
           </div>
           <div className="meta-item">
-            <span className="meta-label">Failure code</span>
-            <span className="meta-value mono">{detail.failureCode ?? '—'}</span>
+            <span className="meta-label">Document</span>
+            <span className="meta-value">{detail.sourceReference}</span>
           </div>
           <div className="meta-item">
-            <span className="meta-label">Settings</span>
+            <span className="meta-label">Options</span>
             <span
               className="meta-value"
               style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}
             >
-              {Object.entries(detail.settings).length === 0
-                ? '—'
-                : Object.entries(detail.settings).map(([k, v]) => (
-                    <span key={k} className="tag-chip">
-                      {k}: {String(v)}
+              {settingsEntries.length === 0
+                ? 'Default'
+                : settingsEntries.map((s) => (
+                    <span key={s.label} className="tag-chip">
+                      {s.label}: {s.value}
                     </span>
                   ))}
             </span>
           </div>
           <div className="meta-item">
-            <span className="meta-label">Created</span>
+            <span className="meta-label">Started</span>
             <span className="meta-value num">
               {formatDateTime(detail.createdAt)}
             </span>
@@ -233,15 +232,61 @@ export function ComparisonDetailPage() {
         </div>
       </section>
 
-      {detail.summary ? (
+      {detail.failureCode ? (
+        <section className="sheet">
+          <div className="sheet-body">
+            <p className="field-label" style={{ marginBlockEnd: 4 }}>
+              Why this check did not finish
+            </p>
+            <p style={{ fontSize: 'var(--text-sm)', color: 'var(--fail-fg)' }}>
+              {detail.failureCode.replaceAll('_', ' ')}
+            </p>
+          </div>
+        </section>
+      ) : null}
+
+      {diffExcerpts.length > 0 ? (
         <section className="sheet">
           <div className="sheet-header">
-            <h2 className="sheet-title">Comparison summary</h2>
+            <div>
+              <h2 className="sheet-title">Expected vs. Actual</h2>
+              <p className="sheet-desc">
+                Side-by-side text excerpts where the generated PDF differs from
+                the approved PDF.
+              </p>
+            </div>
           </div>
-          <div className="sheet-body">
-            <pre className="json-viewer">
-              {JSON.stringify(detail.summary, null, 2)}
-            </pre>
+          <div className="sheet-body diff-list">
+            {diffExcerpts.map((d) => (
+              <div key={d.sequenceNo} className="diff-card">
+                <div className="diff-card-header">
+                  <span style={{ fontWeight: 600 }}>
+                    {d.pageNo !== null ? `Page ${d.pageNo}` : 'Document'} ·{' '}
+                    {humanizeCategory(d.category)}
+                  </span>
+                  <StatusPill
+                    status={d.severity}
+                    label={severityLabel(d.severity)}
+                  />
+                </div>
+                <div className="diff-grid">
+                  <div className="diff-box diff-expected">
+                    <span className="diff-box-label">
+                      Approved PDF (Expected)
+                    </span>
+                    <pre className="diff-excerpt">
+                      {d.expectedExcerpt ?? '—'}
+                    </pre>
+                  </div>
+                  <div className="diff-box diff-actual">
+                    <span className="diff-box-label">
+                      Generated PDF (Actual)
+                    </span>
+                    <pre className="diff-excerpt">{d.actualExcerpt ?? '—'}</pre>
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       ) : null}
@@ -249,47 +294,51 @@ export function ComparisonDetailPage() {
       <section className="sheet">
         <div className="sheet-header">
           <div>
-            <h2 className="sheet-title">Findings ({detail.findingsTotal})</h2>
+            <h2 className="sheet-title">
+              Differences ({detail.findingsTotal})
+            </h2>
             <p className="sheet-desc">
-              Immutable comparison differences extracted by the worker.
+              Every difference detected between the generated and approved PDF.
             </p>
           </div>
-          <div className="filter-bar">
-            <select
-              className="select"
-              style={{ inlineSize: 130, minBlockSize: 28 }}
-              value={severity}
-              onChange={(e) =>
-                setSeverity(e.target.value as FindingSeverity | '')
-              }
-              aria-label="Filter by severity"
-            >
-              <option value="">All severities</option>
-              <option value="error">error</option>
-              <option value="warning">warning</option>
-              <option value="info">info</option>
-            </select>
-            <input
-              className="input num"
-              style={{ inlineSize: 96, minBlockSize: 28 }}
-              type="number"
-              min={1}
-              value={pageNo}
-              onChange={(e) => setPageNo(e.target.value)}
-              placeholder="Page #"
-              aria-label="Filter by page number"
-            />
-          </div>
+          {detail.findingsTotal > 0 ? (
+            <div className="filter-bar">
+              <select
+                className="select"
+                style={{ inlineSize: 135, minBlockSize: 28 }}
+                value={severity}
+                onChange={(e) =>
+                  setSeverity(e.target.value as FindingSeverity | '')
+                }
+                aria-label="Filter by severity"
+              >
+                <option value="">All levels</option>
+                <option value="error">High</option>
+                <option value="warning">Warning</option>
+                <option value="info">Note</option>
+              </select>
+              <input
+                className="input num"
+                style={{ inlineSize: 96, minBlockSize: 28 }}
+                type="number"
+                min={1}
+                value={pageNo}
+                onChange={(e) => setPageNo(e.target.value)}
+                placeholder="Page #"
+                aria-label="Filter by page number"
+              />
+            </div>
+          ) : null}
         </div>
         {detail.findings.length === 0 ? (
           <EmptyState
-            title="No findings"
+            title="No differences found"
             description={
               detail.comparisonVerdict === 'match'
-                ? 'Generated PDF matched the pinned golden baseline.'
+                ? 'The generated PDF matched the approved PDF.'
                 : active
-                  ? 'Comparison is still in progress. Refreshing automatically…'
-                  : 'No findings match the current filter.'
+                  ? 'PDF check is still in progress. Updating automatically…'
+                  : 'No differences match the current filter.'
             }
           />
         ) : (
@@ -302,8 +351,8 @@ export function ComparisonDetailPage() {
                       Page
                     </th>
                     <th scope="col">Severity</th>
-                    <th scope="col">Category</th>
-                    <th scope="col">Summary</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Description</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -311,9 +360,12 @@ export function ComparisonDetailPage() {
                     <tr key={f.id}>
                       <td className="col-num num">{f.pageNo ?? '—'}</td>
                       <td>
-                        <StatusPill status={f.severity} />
+                        <StatusPill
+                          status={f.severity}
+                          label={severityLabel(f.severity)}
+                        />
                       </td>
-                      <td className="mono">{f.category}</td>
+                      <td>{humanizeCategory(f.category)}</td>
                       <td>{f.summary}</td>
                     </tr>
                   ))}
@@ -324,7 +376,7 @@ export function ComparisonDetailPage() {
               <div className="table-footer">
                 <span>
                   Showing {detail.findings.length} of {detail.findingsTotal}{' '}
-                  findings
+                  differences
                 </span>
                 <button
                   type="button"
@@ -340,120 +392,59 @@ export function ComparisonDetailPage() {
         )}
       </section>
 
-      {reportJson ? (
-        <section className="sheet">
-          <div className="sheet-header">
-            <h2 className="sheet-title">Report artifact JSON</h2>
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm"
-              onClick={() => setReportJson(null)}
-            >
-              Close
-            </button>
-          </div>
-          <div className="sheet-body">
-            <pre className="json-viewer">{reportJson}</pre>
-          </div>
-        </section>
-      ) : null}
-
-      <div className="split-grid" style={{ alignItems: 'start' }}>
-        <section className="sheet">
-          <div className="sheet-header">
-            <h2 className="sheet-title">Evidence & artifacts</h2>
-          </div>
-          {detail.evidence.length === 0 ? (
-            <EmptyState
-              title="No artifacts attached"
-              description="Worker outputs and uploaded evidence appear here."
-            />
-          ) : (
-            <div className="table-scroll">
-              <table className="data-table" style={{ minInlineSize: 380 }}>
-                <thead>
-                  <tr>
-                    <th scope="col">Kind</th>
-                    <th scope="col">SHA-256</th>
-                    <th scope="col" className="col-num">
-                      Size
-                    </th>
-                    <th scope="col" className="col-num">
-                      File
-                    </th>
+      <section className="sheet">
+        <div className="sheet-header">
+          <h2 className="sheet-title">Files</h2>
+        </div>
+        {detail.evidence.length === 0 ? (
+          <EmptyState
+            title="No files attached"
+            description="Generated PDFs and comparison reports appear here once ready."
+          />
+        ) : (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Type</th>
+                  <th scope="col" className="col-num">
+                    Size
+                  </th>
+                  <th scope="col">Added</th>
+                  <th scope="col" style={{ inlineSize: 120 }} />
+                </tr>
+              </thead>
+              <tbody>
+                {detail.evidence.map((ev) => (
+                  <tr key={ev.id}>
+                    <td style={{ fontWeight: 500 }}>
+                      {humanizeArtifactKind(ev.kind)}
+                    </td>
+                    <td className="col-num">{formatBytes(ev.sizeBytes)}</td>
+                    <td
+                      className="num"
+                      style={{ color: 'var(--ink-secondary)' }}
+                    >
+                      {formatDateTime(ev.createdAt)}
+                    </td>
+                    <td style={{ textAlign: 'end' }}>
+                      <a
+                        href={ev.downloadUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="btn btn-secondary btn-sm"
+                      >
+                        Open
+                        <ArrowUpRight size={13} />
+                      </a>
+                    </td>
                   </tr>
-                </thead>
-                <tbody>
-                  {detail.evidence.map((ev) => (
-                    <tr key={ev.id}>
-                      <td>
-                        <span className="tag-chip">{ev.kind}</span>
-                      </td>
-                      <td>
-                        <CopyableId value={ev.sha256} length={10} />
-                      </td>
-                      <td className="col-num">{formatBytes(ev.sizeBytes)}</td>
-                      <td className="col-num">
-                        <a
-                          href={ev.downloadUrl}
-                          className="btn btn-ghost btn-sm"
-                          target="_blank"
-                          rel="noreferrer"
-                        >
-                          <Download size={13} />
-                          Open
-                        </a>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-
-        <section className="sheet">
-          <div className="sheet-header">
-            <h2 className="sheet-title">Attach evidence</h2>
+                ))}
+              </tbody>
+            </table>
           </div>
-          <form
-            className="sheet-body form-stack"
-            onSubmit={handleUploadEvidence}
-          >
-            <div className="field">
-              <label className="field-label" htmlFor="cmp-ev-kind">
-                Kind
-              </label>
-              <select
-                id="cmp-ev-kind"
-                className="select"
-                value={evKind}
-                onChange={(e) => setEvKind(e.target.value as ArtifactKind)}
-              >
-                <option value="other">other</option>
-                <option value="log">log</option>
-                <option value="screenshot">screenshot</option>
-                <option value="pdf">pdf</option>
-                <option value="report">report</option>
-                <option value="payload">payload</option>
-              </select>
-            </div>
-            <FileDropzone
-              label="Choose file to attach"
-              file={evFile}
-              onSelect={setEvFile}
-            />
-            <button
-              type="submit"
-              className="btn btn-primary"
-              disabled={uploading || !evFile}
-            >
-              <Upload size={14} />
-              {uploading ? 'Uploading…' : 'Upload evidence'}
-            </button>
-          </form>
-        </section>
-      </div>
+        )}
+      </section>
     </>
   );
 }

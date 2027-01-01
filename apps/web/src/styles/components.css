@@ -793,6 +793,7 @@ dialog.drawer {
 
 dialog.drawer::backdrop {
   background: var(--bg-backdrop);
+  backdrop-filter: blur(2px);
   overflow: hidden;
   overscroll-behavior: contain;
 }
@@ -825,71 +826,88 @@ dialog.drawer::backdrop {
 }
 
 /* ---------------------------------------------------------------------------
-   Workflow Stepper (Guided Ingestion Runner)
+   Expected vs Actual Diff Cards
    --------------------------------------------------------------------------- */
-.stepper-layout {
-  display: grid;
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 20px;
-  align-items: start;
-}
-
-.step-list {
+.diff-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  background: var(--bg-surface);
+  gap: 14px;
+}
+
+.diff-card {
   border: 1px solid var(--border-hairline);
   border-radius: var(--radius-md);
-  padding: 8px;
+  overflow: hidden;
+  background: var(--bg-surface);
 }
 
-.step-item {
+.diff-card-header {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
-  padding: 8px 10px;
-  border-radius: var(--radius-sm);
-  border: 0;
-  background: transparent;
-  text-align: start;
-  font-size: var(--text-sm);
-  color: var(--ink-secondary);
-  inline-size: 100%;
+  padding: 10px 14px;
+  font-size: var(--text-xs);
+  border-block-end: 1px solid var(--border-subtle);
+  background: #fafaf9;
 }
 
-.step-item:hover {
-  background: var(--bg-subtle);
-  color: var(--ink-primary);
-}
-
-.step-item[aria-current='step'] {
-  background: var(--bg-subtle);
-  color: var(--ink-primary);
-  font-weight: 500;
-}
-
-.step-num {
+.diff-grid {
   display: grid;
-  place-items: center;
-  inline-size: 20px;
-  block-size: 20px;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  flex-shrink: 0;
-  font-variant-numeric: tabular-nums;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
-.step-done .step-num {
-  background: var(--ink-primary);
-  border-color: var(--ink-primary);
-  color: var(--ink-inverse);
+.diff-box {
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-inline-size: 0;
+}
+
+.diff-expected {
+  background: #fafaf9;
+  border-inline-end: 1px solid var(--border-subtle);
+}
+
+.diff-actual {
+  background: var(--warn-bg);
+}
+
+.diff-box-label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+
+.diff-actual .diff-box-label {
+  color: var(--warn-fg);
+}
+
+.diff-excerpt {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  color: var(--ink-primary);
+}
+
+.details-summary {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--ink-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+
+.details-summary:hover {
+  color: var(--ink-primary);
 }
 
 /* ---------------------------------------------------------------------------
-   Empty State, Error Banner, JSON Viewer, PDF Frame, Toast
+   Empty State, Error Banner, PDF Frame, Toast
    --------------------------------------------------------------------------- */
 .empty-state {
   padding: 48px 24px;
@@ -935,20 +953,6 @@ dialog.drawer::backdrop {
   background: var(--bg-subtle);
   color: var(--ink-secondary);
   font-size: var(--text-xs);
-}
-
-.json-viewer {
-  margin: 0;
-  padding: 14px;
-  border-radius: var(--radius-sm);
-  background: #fafaf9;
-  border: 1px solid var(--border-hairline);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.55;
-  overflow: auto;
-  max-block-size: 360px;
-  color: var(--ink-primary);
 }
 
 .pdf-frame {
@@ -1036,8 +1040,13 @@ dialog.drawer::backdrop {
   }
 
   .split-grid,
-  .stepper-layout {
+  .diff-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .diff-expected {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--border-subtle);
   }
 }
 
@@ -1055,7 +1064,24 @@ dialog.drawer::backdrop {
   }
 
   .topbar {
-    padding-inline: 16px;
+    padding-inline: 12px;
+    gap: 8px;
+  }
+
+  .topbar-left {
+    gap: 6px;
+    overflow: hidden;
+  }
+
+  .topbar-left > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .inline-select {
+    min-inline-size: 0;
+    max-inline-size: 140px;
   }
 
   .page-container {

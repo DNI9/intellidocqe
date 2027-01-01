@@ -86,6 +86,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const fallback = active[0]?.id ?? rows[0]?.id ?? '';
         try {
           if (fallback) localStorage.setItem(STORAGE_KEY, fallback);
+          else localStorage.removeItem(STORAGE_KEY);
         } catch {
           // Ignore.
         }

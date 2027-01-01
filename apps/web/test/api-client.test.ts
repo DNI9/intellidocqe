@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { buildQuery, parseErrorPayload } from '../src/api/client.js';
+import {
+  humanizeSetting,
+  parseReportDiffs,
+  slugifyKey,
+} from '../src/lib/format.js';
 
 describe('web API client helpers', () => {
   it('omits empty, null, and undefined query parameters', () => {
@@ -49,5 +54,50 @@ describe('web API client helpers', () => {
 
     const plain = parseErrorPayload(404, 'Not Found', '');
     expect(plain.message).toBe('Not Found');
+  });
+});
+
+describe('web formatting helpers', () => {
+  it('derives clean keys from human names', () => {
+    expect(slugifyKey('Monthly Invoice PDF')).toBe('monthly-invoice-pdf');
+    expect(
+      slugifyKey('Payments PDF Suite!', { separator: '_', uppercase: true }),
+    ).toBe('PAYMENTS_PDF_SUITE');
+    expect(slugifyKey('   ')).toBe('');
+  });
+
+  it('humanizes comparison settings into plain labels', () => {
+    expect(humanizeSetting('ignoreWhitespace', false)).toEqual({
+      label: 'Ignore whitespace',
+      value: 'No',
+    });
+    expect(humanizeSetting('ignoreWhitespace', true)).toEqual({
+      label: 'Ignore whitespace',
+      value: 'Yes',
+    });
+  });
+
+  it('extracts Expected vs Actual excerpts from report JSON safely', () => {
+    const parsed = parseReportDiffs(
+      JSON.stringify({
+        findings: [
+          {
+            sequenceNo: 0,
+            pageNo: 1,
+            severity: 'error',
+            category: 'text_mismatch',
+            summary: 'Text mismatch on page 1',
+            details: {
+              expectedExcerpt: 'Total Due: $125.00',
+              actualExcerpt: 'Total Due: $199.00',
+            },
+          },
+        ],
+      }),
+    );
+    expect(parsed).toHaveLength(1);
+    expect(parsed[0]?.expectedExcerpt).toBe('Total Due: $125.00');
+    expect(parsed[0]?.actualExcerpt).toBe('Total Due: $199.00');
+    expect(parseReportDiffs('not-json')).toEqual([]);
   });
 });

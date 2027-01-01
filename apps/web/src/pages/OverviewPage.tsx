@@ -12,7 +12,12 @@ import { ErrorBanner } from '../components/ErrorBanner';
 import { Modal } from '../components/Modal';
 import { StatusPill } from '../components/StatusPill';
 import { useApp } from '../context/AppContext';
-import { formatDateTime, formatDuration, formatPercent } from '../lib/format';
+import {
+  formatDateTime,
+  formatDuration,
+  formatPercent,
+  slugifyKey,
+} from '../lib/format';
 
 function flattenNodes(
   nodes: NodeSummary[],
@@ -47,8 +52,8 @@ export function OverviewPage() {
   const [error, setError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
-  const [projectKey, setProjectKey] = useState('');
   const [projectName, setProjectName] = useState('');
+  const [projectKey, setProjectKey] = useState('');
   const [creating, setCreating] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -88,10 +93,17 @@ export function OverviewPage() {
 
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault();
+    const resolvedKey =
+      projectKey.trim() ||
+      slugifyKey(projectName, { separator: '_', uppercase: true });
+    if (!resolvedKey) {
+      toast('Please enter a valid project name', 'error');
+      return;
+    }
     setCreating(true);
     try {
       const created = await api.createResource<{ id: string }>('projects', {
-        project_key: projectKey.trim(),
+        project_key: resolvedKey,
         name: projectName.trim(),
       });
       toast('Project created');
@@ -128,6 +140,11 @@ export function OverviewPage() {
     );
   }
 
+  const derivedKey = slugifyKey(projectName, {
+    separator: '_',
+    uppercase: true,
+  });
+
   const createModal = (
     <Modal
       open={createOpen}
@@ -159,28 +176,8 @@ export function OverviewPage() {
         onSubmit={handleCreateProject}
       >
         <div className="field">
-          <label className="field-label" htmlFor="ov-project-key">
-            Project key
-          </label>
-          <input
-            id="ov-project-key"
-            className="input mono"
-            value={projectKey}
-            onChange={(e) => setProjectKey(e.target.value)}
-            placeholder="PAYMENTS"
-            required
-            autoCorrect="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            autoFocus
-          />
-          <span className="field-hint">
-            Unique stable identifier (1–128 characters).
-          </span>
-        </div>
-        <div className="field">
           <label className="field-label" htmlFor="ov-project-name">
-            Display name
+            Project name
           </label>
           <input
             id="ov-project-name"
@@ -189,8 +186,30 @@ export function OverviewPage() {
             onChange={(e) => setProjectName(e.target.value)}
             placeholder="Payments PDF Suite"
             required
+            autoFocus
           />
         </div>
+        <details>
+          <summary className="details-summary">Advanced</summary>
+          <div className="field" style={{ marginBlockStart: 10 }}>
+            <label className="field-label" htmlFor="ov-project-key">
+              Project key (optional)
+            </label>
+            <input
+              id="ov-project-key"
+              className="input mono"
+              value={projectKey}
+              onChange={(e) => setProjectKey(e.target.value)}
+              placeholder={derivedKey || 'PAYMENTS_PDF_SUITE'}
+              autoCorrect="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+            <span className="field-hint">
+              Automatically created from the project name if left blank.
+            </span>
+          </div>
+        </details>
       </form>
     </Modal>
   );
@@ -202,15 +221,14 @@ export function OverviewPage() {
           <div>
             <h1>Overview</h1>
             <p className="page-subtitle">
-              Track automation attempts and background PDF comparison verdicts
-              separately.
+              Track automated test runs and PDF comparison results in one place.
             </p>
           </div>
         </div>
         <div className="sheet">
           <EmptyState
             title="No projects yet"
-            description="Create a project to define your hierarchy, upload golden PDF baselines, and record comparison runs."
+            description="Create a project to organize test cases, upload approved PDFs, and monitor automated runs."
             action={
               <button
                 type="button"
@@ -240,15 +258,7 @@ export function OverviewPage() {
         <div>
           <h1>{summary?.name ?? 'Overview'}</h1>
           <p className="page-subtitle">
-            {summary ? (
-              <>
-                <span className="tag-chip">{summary.projectKey}</span>{' '}
-                Automation status and PDF comparison verdicts update
-                independently.
-              </>
-            ) : (
-              'Loading project summary…'
-            )}
+            Automated test results and PDF checks are tracked separately.
           </p>
         </div>
         <div className="page-actions">
@@ -267,10 +277,10 @@ export function OverviewPage() {
             onClick={() => setCreateOpen(true)}
           >
             <Plus size={14} strokeWidth={1.75} />
-            Project
+            New project
           </button>
           <Link to="/runs" className="btn btn-primary">
-            Run workflow
+            View test runs
           </Link>
         </div>
       </div>
@@ -315,10 +325,10 @@ export function OverviewPage() {
         <div className="kpi-cell">
           <span className="kpi-label">Test cases</span>
           <span className="kpi-value">{summary?.testCaseCount ?? '—'}</span>
-          <span className="kpi-meta">{flatNodes.length} hierarchy nodes</span>
+          <span className="kpi-meta">{flatNodes.length} sections</span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-label">Automation pass rate</span>
+          <span className="kpi-label">Tests passed</span>
           <span className="kpi-value">{formatPercent(autoPassRate)}</span>
           <span className="kpi-meta">
             {auto
@@ -327,11 +337,11 @@ export function OverviewPage() {
           </span>
         </div>
         <div className="kpi-cell">
-          <span className="kpi-label">Comparisons</span>
+          <span className="kpi-label">PDFs checked</span>
           <span className="kpi-value">{cmp?.totalComparisons ?? '—'}</span>
           <span className="kpi-meta">
             {cmp
-              ? `${cmp.completed} done · ${cmp.queued + cmp.waiting + cmp.running} active · ${cmp.failed + cmp.timedOut} err`
+              ? `${cmp.completed} done · ${cmp.queued + cmp.waiting + cmp.running} in progress · ${cmp.failed + cmp.timedOut} issues`
               : '—'}
           </span>
         </div>
@@ -341,7 +351,7 @@ export function OverviewPage() {
             {formatPercent(cmp?.matchRate ?? null)}
           </span>
           <span className="kpi-meta">
-            {cmp ? `${cmp.match} match · ${cmp.mismatch} mismatch` : '—'}
+            {cmp ? `${cmp.match} matched · ${cmp.mismatch} with diffs` : '—'}
           </span>
         </div>
       </section>
@@ -349,22 +359,22 @@ export function OverviewPage() {
       <section className="sheet">
         <div className="sheet-header">
           <div>
-            <h2 className="sheet-title">Hierarchy rollup</h2>
+            <h2 className="sheet-title">Results by section</h2>
             <p className="sheet-desc">
-              Select any node to inspect its filtered execution history.
+              Select a section to see its test runs and PDF checks.
             </p>
           </div>
           <Link to="/catalog" className="btn btn-ghost btn-sm">
-            Manage catalog
+            Manage test cases
           </Link>
         </div>
         {flatNodes.length === 0 ? (
           <EmptyState
-            title="No hierarchy nodes"
-            description="Define node types and tree nodes in Catalog to organize test cases and roll up results."
+            title="No sections yet"
+            description="Organize your test cases into sections under Test Cases to track results here."
             action={
               <Link to="/catalog" className="btn btn-secondary btn-sm">
-                Open catalog
+                Open test cases
               </Link>
             }
           />
@@ -372,28 +382,28 @@ export function OverviewPage() {
           <div
             className="table-scroll"
             role="region"
-            aria-label="Hierarchy rollup table"
+            aria-label="Results by section table"
             tabIndex={0}
           >
             <table className="data-table">
               <thead>
                 <tr>
-                  <th scope="col">Node</th>
+                  <th scope="col">Section</th>
                   <th scope="col">Level</th>
                   <th scope="col" className="col-num">
                     Cases
                   </th>
                   <th scope="col" className="col-num">
-                    Attempts
+                    Runs
                   </th>
                   <th scope="col" className="col-num">
                     Passed
                   </th>
                   <th scope="col" className="col-num">
-                    Match
+                    Matched
                   </th>
                   <th scope="col" className="col-num">
-                    Mismatch
+                    Differences
                   </th>
                   <th scope="col" className="col-num">
                     Match rate
@@ -406,7 +416,7 @@ export function OverviewPage() {
                     key={node.id}
                     className="cell-click"
                     onClick={() =>
-                      navigate(`/history?nodeId=${encodeURIComponent(node.id)}`)
+                      navigate(`/runs?nodeId=${encodeURIComponent(node.id)}`)
                     }
                   >
                     <td>
@@ -416,14 +426,14 @@ export function OverviewPage() {
                           style={{ inlineSize: indent * 18 }}
                         />
                         <Link
-                          to={`/history?nodeId=${encodeURIComponent(node.id)}`}
+                          to={`/runs?nodeId=${encodeURIComponent(node.id)}`}
                           className="row-link"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {node.name}
                         </Link>
                         {node.archivedAt ? (
-                          <StatusPill status="archived" />
+                          <StatusPill status="archived" label="Archived" />
                         ) : null}
                       </span>
                     </td>
@@ -449,44 +459,35 @@ export function OverviewPage() {
       <section className="sheet">
         <div className="sheet-header">
           <div>
-            <h2 className="sheet-title">Recent attempts</h2>
+            <h2 className="sheet-title">Recent test runs</h2>
             <p className="sheet-desc">
-              Automation status, comparison status, and PDF verdict shown
-              independently.
+              Test results and PDF comparison outcomes update independently.
             </p>
           </div>
-          <Link to="/history" className="btn btn-ghost btn-sm">
-            View all history
+          <Link to="/runs" className="btn btn-ghost btn-sm">
+            View all runs
           </Link>
         </div>
         {recent.length === 0 ? (
           <EmptyState
-            title="No execution attempts yet"
-            description="Launch the guided workflow runner or submit runs via the v1 HTTP API to populate live history."
-            action={
-              <Link to="/runs" className="btn btn-secondary btn-sm">
-                Open runs & workflow
-              </Link>
-            }
+            title="No test runs yet"
+            description="Test runs appear here automatically as your automation framework sends results."
           />
         ) : (
           <div
             className="table-scroll"
             role="region"
-            aria-label="Recent attempts table"
+            aria-label="Recent test runs table"
             tabIndex={0}
           >
             <table className="data-table">
               <thead>
                 <tr>
                   <th scope="col">Test case</th>
-                  <th scope="col">Env</th>
-                  <th scope="col" className="col-num">
-                    #
-                  </th>
-                  <th scope="col">Automation</th>
-                  <th scope="col">Comparison</th>
-                  <th scope="col">Verdict</th>
+                  <th scope="col">Environment</th>
+                  <th scope="col">Test result</th>
+                  <th scope="col">PDF check</th>
+                  <th scope="col">Match result</th>
                   <th scope="col" className="col-num">
                     Duration
                   </th>
@@ -497,29 +498,35 @@ export function OverviewPage() {
                 {recent.map((item) => {
                   const latestCmp = item.comparisons[0];
                   return (
-                    <tr key={item.attemptId}>
+                    <tr
+                      key={item.attemptId}
+                      className="cell-click"
+                      onClick={() => navigate(`/attempts/${item.attemptId}`)}
+                    >
                       <td>
                         <Link
                           to={`/attempts/${item.attemptId}`}
                           className="row-link"
+                          onClick={(e) => e.stopPropagation()}
                         >
                           {item.testCaseName}
                         </Link>
-                        <span className="row-sub mono">
-                          {item.caseKey}
-                          {item.exampleKey ? ` · ${item.exampleKey}` : ''}
-                        </span>
+                        {item.exampleKey ? (
+                          <span className="row-sub">{item.exampleKey}</span>
+                        ) : null}
                       </td>
                       <td>
                         <span className="tag-chip">{item.environment}</span>
                       </td>
-                      <td className="col-num">{item.attemptNumber}</td>
                       <td>
                         <StatusPill status={item.automationStatus} />
                       </td>
                       <td>
                         {latestCmp ? (
-                          <Link to={`/comparisons/${latestCmp.id}`}>
+                          <Link
+                            to={`/comparisons/${latestCmp.id}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <StatusPill status={latestCmp.comparisonStatus} />
                           </Link>
                         ) : (

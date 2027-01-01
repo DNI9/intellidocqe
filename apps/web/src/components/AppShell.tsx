@@ -1,12 +1,11 @@
 import {
   Activity,
   ArrowUpRight,
-  Clock,
   FileCheck2,
   FolderTree,
   LayoutDashboard,
+  ListChecks,
   Menu,
-  Play,
   RefreshCw,
   X,
 } from 'lucide-react';
@@ -18,22 +17,20 @@ import { StatusPill } from './StatusPill';
 
 const NAV_ITEMS = [
   { to: '/', label: 'Overview', icon: LayoutDashboard, end: true },
-  { to: '/catalog', label: 'Catalog', icon: FolderTree, end: false },
-  { to: '/baselines', label: 'Baselines', icon: FileCheck2, end: false },
-  { to: '/runs', label: 'Runs & Workflow', icon: Play, end: false },
-  { to: '/history', label: 'History', icon: Clock, end: false },
+  { to: '/runs', label: 'Test Runs', icon: ListChecks, end: false },
+  { to: '/baselines', label: 'Approved PDFs', icon: FileCheck2, end: false },
+  { to: '/catalog', label: 'Test Cases', icon: FolderTree, end: false },
 ] as const;
 
 function pageTitleFromPath(pathname: string): string {
   if (pathname === '/') return 'Overview';
-  if (pathname.startsWith('/catalog')) return 'Catalog';
-  if (pathname.startsWith('/baselines/')) return 'Baseline Detail';
-  if (pathname.startsWith('/baselines')) return 'Baselines';
-  if (pathname.startsWith('/runs')) return 'Runs & Workflow';
-  if (pathname.startsWith('/history')) return 'History';
-  if (pathname.startsWith('/attempts/')) return 'Attempt Detail';
-  if (pathname.startsWith('/comparisons/')) return 'Comparison Detail';
-  return 'Console';
+  if (pathname.startsWith('/runs')) return 'Test Runs';
+  if (pathname.startsWith('/baselines/')) return 'Approved PDF Details';
+  if (pathname.startsWith('/baselines')) return 'Approved PDFs';
+  if (pathname.startsWith('/catalog')) return 'Test Cases';
+  if (pathname.startsWith('/attempts/')) return 'Test Run Details';
+  if (pathname.startsWith('/comparisons/')) return 'PDF Comparison';
+  return 'IntelliDocQE';
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
@@ -69,8 +66,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const readyLabel = !readiness.checked
     ? 'Checking'
     : readiness.ok
-      ? 'Ready'
-      : 'Degraded';
+      ? 'Online'
+      : 'Issue detected';
+
+  const duplicateNames = new Set<string>();
+  const seenNames = new Set<string>();
+  for (const p of projects) {
+    if (seenNames.has(p.name)) duplicateNames.add(p.name);
+    seenNames.add(p.name);
+  }
 
   function renderNavLinks(onNavigate?: () => void) {
     return (
@@ -96,10 +100,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="sidebar-footer">
-          <a href="/docs" target="_blank" rel="noreferrer" className="nav-link">
-            <ArrowUpRight size={15} strokeWidth={1.65} aria-hidden="true" />
-            <span>API Docs</span>
-          </a>
           <button
             type="button"
             className="nav-link"
@@ -110,7 +110,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             }}
           >
             <Activity size={15} strokeWidth={1.65} aria-hidden="true" />
-            <span>System</span>
+            <span>System status</span>
           </button>
         </div>
       </>
@@ -200,7 +200,8 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
-                    {p.name} ({p.project_key})
+                    {p.name}
+                    {duplicateNames.has(p.name) ? ` (${p.project_key})` : ''}
                     {p.archived_at ? ' · archived' : ''}
                   </option>
                 ))}
@@ -229,7 +230,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
       <Modal
         open={systemOpen}
-        title="System Readiness"
+        title="System status"
         onClose={() => setSystemOpen(false)}
         footer={
           <>
@@ -254,11 +255,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="form-stack">
           <div className="meta-grid">
             <div className="meta-item">
-              <span className="meta-label">API readiness</span>
+              <span className="meta-label">Server</span>
               <span className="meta-value">
                 <StatusPill
                   status={readiness.ok ? 'ok' : 'error'}
-                  label={readiness.ok ? 'ready' : 'unavailable'}
+                  label={readiness.ok ? 'Online' : 'Unavailable'}
                 />
               </span>
             </div>
@@ -271,7 +272,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             </div>
             <div className="meta-item">
-              <span className="meta-label">Artifact storage</span>
+              <span className="meta-label">File storage</span>
               <span className="meta-value">
                 <StatusPill
                   status={readiness.data?.storage ?? 'unconfigured'}
@@ -290,20 +291,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               Scalar UI (/docs)
               <ArrowUpRight size={13} />
             </a>
-            <a
-              href="/openapi.json"
-              target="_blank"
-              rel="noreferrer"
-              className="btn btn-secondary btn-sm"
-            >
-              OpenAPI 3.1 (/openapi.json)
-              <ArrowUpRight size={13} />
-            </a>
           </div>
-          <p className="field-hint">
-            Local development mode without authentication. Functional routes are
-            restricted to loopback hosts outside production.
-          </p>
         </div>
       </Modal>
     </div>

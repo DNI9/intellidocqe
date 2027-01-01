@@ -25,6 +25,7 @@
     "format": "prettier --write .",
     "test": "npm run build && vitest run",
     "test:e2e": "npm run build && node scripts/release-test.mjs",
+    "test:workflow": "node --env-file-if-exists=.env scripts/workflow-e2e.mjs",
     "openapi:generate": "npm run build --workspace=@intellidocqe/contracts && node scripts/generate-openapi.mjs",
     "cleanup:orphans": "node --env-file-if-exists=.env scripts/cleanup-orphans.mjs",
     "coverage": "npm run build && vitest run --coverage",

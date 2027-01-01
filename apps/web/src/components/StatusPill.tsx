@@ -27,6 +27,54 @@ export function toneForStatus(value: string | null | undefined): PillTone {
   }
 }
 
+export function labelForStatus(value: string | null | undefined): string {
+  switch (value) {
+    case 'passed':
+      return 'Passed';
+    case 'failed':
+      return 'Failed';
+    case 'blocked':
+      return 'Blocked';
+    case 'skipped':
+      return 'Skipped';
+    case 'cancelled':
+      return 'Cancelled';
+    case 'running':
+      return 'Running';
+    case 'queued':
+      return 'Queued';
+    case 'waiting':
+      return 'Waiting';
+    case 'completed':
+      return 'Done';
+    case 'timed_out':
+      return 'Timed out';
+    case 'match':
+      return 'Matched';
+    case 'mismatch':
+      return 'Differences found';
+    case 'pending':
+      return 'Pending';
+    case 'submitted':
+      return 'Requested';
+    case 'ready':
+    case 'READY':
+      return 'Ready';
+    case 'ok':
+      return 'Healthy';
+    case 'error':
+      return 'Issue';
+    case 'warning':
+      return 'Warning';
+    case 'info':
+      return 'Note';
+    case 'unconfigured':
+      return 'Not set up';
+    default:
+      return value ? value.replaceAll('_', ' ') : '—';
+  }
+}
+
 export function StatusPill({
   status,
   label,
@@ -34,7 +82,7 @@ export function StatusPill({
   status: string | null | undefined;
   label?: string;
 }) {
-  const display = label ?? (status ? status.replaceAll('_', ' ') : '—');
+  const display = label ?? labelForStatus(status);
   const tone = status ? toneForStatus(status) : 'neutral';
   return (
     <span className={`status-pill status-${tone}`}>

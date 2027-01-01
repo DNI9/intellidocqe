@@ -122,6 +122,7 @@ Additional commands:
 - `npm run test:unit --workspace=@intellidocqe/application` — application unit tests.
 - `npm run test:db --workspace=@intellidocqe/persistence` — PostgreSQL integration tests (requires disposable DB + `DATABASE_URL`).
 - `npm run test:e2e` — full HTTP + worker + crash-recovery release suite (requires `DATABASE_URL`).
+- `npm run test:workflow` — standalone production workflow trigger & verification script (`scripts/workflow-e2e.mjs`; pass `--keep` to leave realistic match/mismatch data for inspecting the dashboard).
 - `npm run cleanup:orphans` — sweep stale temp/unreferenced files in `ARTIFACT_STORAGE_DIR`.
 - `npm run build:web` / `npm run typecheck:web` — build or typecheck only `apps/web`.
 - `npm run preview --workspace=@intellidocqe/web` — preview the built web UI at `http://127.0.0.1:4173`.
@@ -147,7 +148,7 @@ The API binds to host loopback on port `3000`; put HTTPS in front before public 
 
 - `apps/api` — Express HTTP runtime (`GET /health`, `GET /ready`, `v1` routes, `/openapi.json`, Scalar `/docs`).
 - `apps/worker` — independent PostgreSQL-leased worker runtime (PDF retrieval, comparison, findings).
-- `apps/web` — minimal Vite + React developer console covering catalog, baselines, guided ingestion workflow, runs, history, and reporting (no auth; proxies to `127.0.0.1:3000`).
+- `apps/web` — minimal Vite + React dashboard for viewing test runs, PDF comparison diffs, approved PDFs, and test cases (no auth; proxies to `127.0.0.1:3000`).
 - `packages/` — shared contracts (`contracts`), domain/application ports, Drizzle persistence, job runner, PDF engine, source/storage adapters, config, and observability.
 
 ## Documentation index

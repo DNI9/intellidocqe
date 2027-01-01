@@ -16,23 +16,12 @@ export type RunStatus =
 
 export type RunVerdict = 'match' | 'mismatch';
 
-export type BatchStatus = 'running' | 'passed' | 'failed' | 'cancelled';
-
 export type AttemptStatus =
   | 'running'
   | 'passed'
   | 'failed'
   | 'blocked'
   | 'skipped';
-
-export type StepStatus = 'passed' | 'failed' | 'skipped' | 'blocked';
-
-export type DocumentRequestStatus =
-  | 'pending'
-  | 'submitted'
-  | 'ready'
-  | 'failed'
-  | 'timed_out';
 
 export type FindingSeverity = 'info' | 'warning' | 'error';
 
@@ -55,20 +44,10 @@ export type MvpResource =
 
 export type MvpRecord = Record<string, unknown> & { id?: string };
 
-export interface HealthResponse {
-  status: string;
-}
-
 export interface ReadinessResponse {
   status: string;
   database: 'ok' | 'error' | 'unconfigured';
   storage: 'ok' | 'error' | 'unconfigured';
-}
-
-export interface DocumentStatusResponse {
-  documentId: string;
-  source: string;
-  status: 'PENDING' | 'READY';
 }
 
 export interface CursorPage<T> {
@@ -235,15 +214,6 @@ export interface AttemptDetail {
   evidence: EvidenceMetadata[];
 }
 
-export interface EventLogItem {
-  id: string;
-  attemptId: string;
-  eventKey: string;
-  eventType: string;
-  safeMetadata: Record<string, unknown>;
-  occurredAt: string;
-}
-
 export interface ComparisonFinding {
   id: string;
   pageNo: number | null;
@@ -336,39 +306,6 @@ export interface ProjectTreeNode {
     depth: number;
   };
   children: ProjectTreeNode[];
-}
-
-export interface ResolvedTag {
-  bindingId: string;
-  framework: string;
-  repository: string;
-  scenarioKey: string;
-  tag: string;
-  testCase: {
-    id: string;
-    projectId: string;
-    nodeId: string;
-    caseKey: string;
-    name: string;
-    archivedAt: string | null;
-  };
-  project: {
-    id: string;
-    projectKey: string;
-    name: string;
-    archivedAt: string | null;
-  };
-  nodePath: NodePathEntry[];
-}
-
-export interface EvidenceUploadResponse {
-  evidence: Record<string, unknown>;
-  reused: boolean;
-  artifact: {
-    sha256: string;
-    sizeBytes: string;
-    kind: ArtifactKind;
-  };
 }
 
 export interface ProjectRow {

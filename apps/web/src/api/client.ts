@@ -1,31 +1,22 @@
 import type {
-  ArtifactKind,
   AttemptDetail,
   AttemptStatus,
   BaselineSummary,
   BaselineVersion,
   BaselineVersionCreatedResponse,
-  BatchStatus,
   ComparisonDetail,
   ComparisonRunResponse,
   CursorPage,
-  DocumentRequestStatus,
-  DocumentStatusResponse,
-  EventLogItem,
-  EvidenceUploadResponse,
   FindingSeverity,
-  HealthResponse,
   MvpRecord,
   MvpResource,
   ProjectRow,
   ProjectSummary,
   ProjectTreeNode,
   ReadinessResponse,
-  ResolvedTag,
   RunStatus,
   RunVerdict,
   ScenarioHistoryItem,
-  StepStatus,
 } from './types.js';
 
 export class ApiError extends Error {
@@ -98,33 +89,15 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-export const CONTENT_TYPE_BY_KIND: Record<ArtifactKind, string> = {
-  pdf: 'application/pdf',
-  report: 'application/json',
-  screenshot: 'image/png',
-  log: 'text/plain',
-  payload: 'application/octet-stream',
-  other: 'application/octet-stream',
-};
-
 export const api = {
   // System
-  getHealth: () => requestJson<HealthResponse>('/health'),
   async getReadiness(): Promise<{ ok: boolean; data: ReadinessResponse }> {
     const res = await fetch(`${BASE}/ready`);
     const data = (await res.json()) as ReadinessResponse;
     return { ok: res.ok, data };
   },
 
-  // Local Documents
-  getLocalDocumentStatus: (documentId: string) =>
-    requestJson<DocumentStatusResponse>(
-      `/api/v1/documents/${encodeURIComponent(documentId)}/status`,
-    ),
-  localDocumentContentUrl: (documentId: string) =>
-    `/api/v1/documents/${encodeURIComponent(documentId)}/content`,
-
-  // Catalog & Ingestion (MVP)
+  // Projects, Test Cases & Tags
   listProjects: () => requestJson<ProjectRow[]>('/api/v1/mvp/projects'),
   listResource: (resource: MvpResource, projectId?: string) =>
     requestJson<MvpRecord[]>(
@@ -146,8 +119,6 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(body),
     }),
-  getResource: (resource: MvpResource, id: string) =>
-    requestJson<MvpRecord>(`/api/v1/mvp/${resource}/${encodeURIComponent(id)}`),
   archiveMvpResource: (
     resource: 'projects' | 'project_nodes' | 'test_cases',
     id: string,
@@ -156,68 +127,12 @@ export const api = {
       `/api/v1/mvp/${resource}/${encodeURIComponent(id)}/archive`,
       { method: 'POST' },
     ),
-  finishBatch: (id: string, status: Exclude<BatchStatus, 'running'>) =>
-    requestJson<MvpRecord>(
-      `/api/v1/mvp/execution_batches/${encodeURIComponent(id)}/finish`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status }),
-      },
-    ),
-  finishAttempt: (id: string, status: StepStatus, durationMs?: number) =>
-    requestJson<MvpRecord>(
-      `/api/v1/mvp/scenario_attempts/${encodeURIComponent(id)}/finish`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          status,
-          ...(durationMs !== undefined ? { duration_ms: durationMs } : {}),
-        }),
-      },
-    ),
-  transitionDocumentRequest: (
-    id: string,
-    status: Exclude<DocumentRequestStatus, 'pending'>,
-  ) =>
-    requestJson<MvpRecord>(
-      `/api/v1/mvp/document_requests/${encodeURIComponent(id)}/finish`,
-      {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ status }),
-      },
-    ),
   getProjectTree: (projectId: string, includeArchived = false) =>
     requestJson<{ projectId: string; nodes: ProjectTreeNode[] }>(
       `/api/v1/mvp/projects/${encodeURIComponent(projectId)}/tree${buildQuery({ includeArchived })}`,
     ),
-  resolveTag: (params: {
-    framework: string;
-    repository: string;
-    tag: string;
-    includeArchived?: boolean;
-  }) =>
-    requestJson<ResolvedTag>(
-      `/api/v1/mvp/automation-bindings/resolve${buildQuery(params)}`,
-    ),
-  uploadEvidence: (
-    ownerType: 'attempt' | 'document-request' | 'comparison-run',
-    ownerId: string,
-    kind: ArtifactKind,
-    file: File | Blob,
-  ) =>
-    requestJson<EvidenceUploadResponse>(
-      `/api/v1/mvp/evidence-upload/${ownerType}/${encodeURIComponent(ownerId)}${buildQuery({ kind })}`,
-      {
-        method: 'POST',
-        headers: { 'content-type': CONTENT_TYPE_BY_KIND[kind] },
-        body: file,
-      },
-    ),
 
-  // Baselines
+  // Approved PDFs (Baselines)
   listBaselines: (filter: {
     projectId?: string;
     documentType?: string;
@@ -279,7 +194,7 @@ export const api = {
   baselineDownloadUrl: (baselineId: string, versionId: string) =>
     `/api/v1/baselines/${encodeURIComponent(baselineId)}/versions/${encodeURIComponent(versionId)}/download`,
 
-  // Comparison Runs
+  // PDF Checks
   listComparisonRuns: (filter: {
     status?: RunStatus;
     limit?: number;
@@ -287,29 +202,6 @@ export const api = {
   }) =>
     requestJson<CursorPage<ComparisonRunResponse>>(
       `/api/v1/comparison-runs${buildQuery(filter)}`,
-    ),
-  submitComparisonRun: (
-    body: {
-      baselineVersionId: string;
-      source: { type: 'local'; documentId: string };
-      comparisonOptions: { ignoreWhitespace: boolean };
-      timeoutSeconds: number;
-      scenarioAttemptId?: string;
-      documentRequestId?: string;
-    },
-    idempotencyKey?: string,
-  ) =>
-    requestJson<ComparisonRunResponse>('/api/v1/comparison-runs', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
-      },
-      body: JSON.stringify(body),
-    }),
-  getComparisonRun: (runId: string) =>
-    requestJson<ComparisonRunResponse>(
-      `/api/v1/comparison-runs/${encodeURIComponent(runId)}`,
     ),
 
   // Reporting
@@ -348,19 +240,6 @@ export const api = {
     requestJson<AttemptDetail>(
       `/api/v1/reports/attempts/${encodeURIComponent(attemptId)}`,
     ),
-  listAttemptEvents: (
-    attemptId: string,
-    filter: {
-      eventType?: string;
-      from?: string;
-      to?: string;
-      limit?: number;
-      cursor?: string;
-    } = {},
-  ) =>
-    requestJson<CursorPage<EventLogItem>>(
-      `/api/v1/reports/attempts/${encodeURIComponent(attemptId)}/events${buildQuery(filter)}`,
-    ),
   getComparisonDetail: (
     runId: string,
     filter: {
@@ -373,4 +252,11 @@ export const api = {
     requestJson<ComparisonDetail>(
       `/api/v1/reports/comparisons/${encodeURIComponent(runId)}${buildQuery(filter)}`,
     ),
+  fetchText: async (url: string): Promise<string> => {
+    const res = await fetch(url);
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status}`);
+    }
+    return res.text();
+  },
 };

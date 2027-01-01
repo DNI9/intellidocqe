@@ -1,8 +1,3 @@
-export function shortId(id: string | null | undefined, length = 8): string {
-  if (!id) return '—';
-  return id.length > length ? id.slice(0, length) : id;
-}
-
 export function formatBytes(raw: string | number | null | undefined): string {
   if (raw === null || raw === undefined || raw === '') return '—';
   const bytes = typeof raw === 'number' ? raw : Number(raw);
@@ -41,6 +36,128 @@ export function formatPercent(value: number | null | undefined): string {
   return `${(value * 100).toFixed(1)}%`;
 }
 
-export function defaultDeadlineIso(hoursFromNow = 2): string {
-  return new Date(Date.now() + hoursFromNow * 3_600_000).toISOString();
+export function slugifyKey(
+  input: string,
+  options?: { separator?: '-' | '_'; uppercase?: boolean; maxLength?: number },
+): string {
+  const sep = options?.separator ?? '-';
+  const maxLength = options?.maxLength ?? 48;
+  const cleaned = input
+    .trim()
+    .replace(/[^a-zA-Z0-9]+/g, sep)
+    .replace(new RegExp(`^\\${sep}+|\\${sep}+$`, 'g'), '')
+    .slice(0, maxLength);
+  return options?.uppercase ? cleaned.toUpperCase() : cleaned.toLowerCase();
+}
+
+export function humanizeCategory(category: string): string {
+  switch (category) {
+    case 'text_mismatch':
+      return 'Text difference';
+    case 'page_count_mismatch':
+      return 'Page count difference';
+    case 'findings_truncated':
+      return 'Additional differences omitted';
+    default:
+      return category.replaceAll('_', ' ');
+  }
+}
+
+export function humanizeArtifactKind(kind: string): string {
+  switch (kind) {
+    case 'pdf':
+      return 'PDF document';
+    case 'report':
+      return 'Comparison report';
+    case 'screenshot':
+      return 'Screenshot';
+    case 'log':
+      return 'Log file';
+    case 'payload':
+      return 'Data file';
+    default:
+      return 'Attachment';
+  }
+}
+
+export function humanizeSetting(
+  key: string,
+  value: unknown,
+): { label: string; value: string } {
+  if (key === 'ignoreWhitespace') {
+    return {
+      label: 'Ignore whitespace',
+      value: value ? 'Yes' : 'No',
+    };
+  }
+  const label = key
+    .replace(/([A-Z])/g, ' $1')
+    .replaceAll('_', ' ')
+    .trim()
+    .replace(/^./, (c) => c.toUpperCase());
+  if (typeof value === 'boolean') {
+    return { label, value: value ? 'Yes' : 'No' };
+  }
+  return { label, value: String(value ?? '—') };
+}
+
+export interface ParsedDiffExcerpt {
+  sequenceNo: number;
+  pageNo: number | null;
+  severity: 'info' | 'warning' | 'error';
+  category: string;
+  summary: string;
+  expectedExcerpt?: string;
+  actualExcerpt?: string;
+  expectedPages?: number;
+  actualPages?: number;
+}
+
+export function parseReportDiffs(rawJson: string): ParsedDiffExcerpt[] {
+  try {
+    const parsed = JSON.parse(rawJson) as { findings?: unknown };
+    if (!Array.isArray(parsed.findings)) return [];
+    const out: ParsedDiffExcerpt[] = [];
+    for (let i = 0; i < parsed.findings.length; i += 1) {
+      const f = parsed.findings[i] as Record<string, unknown> | null;
+      if (!f || typeof f !== 'object') continue;
+      const details =
+        f['details'] && typeof f['details'] === 'object'
+          ? (f['details'] as Record<string, unknown>)
+          : null;
+      const severityRaw = f['severity'];
+      const severity: 'info' | 'warning' | 'error' =
+        severityRaw === 'error' ||
+        severityRaw === 'warning' ||
+        severityRaw === 'info'
+          ? severityRaw
+          : 'info';
+      const entry: ParsedDiffExcerpt = {
+        sequenceNo:
+          typeof f['sequenceNo'] === 'number' ? f['sequenceNo'] : i + 1,
+        pageNo: typeof f['pageNo'] === 'number' ? f['pageNo'] : null,
+        severity,
+        category: String(f['category'] ?? 'difference'),
+        summary: String(f['summary'] ?? ''),
+      };
+      if (details) {
+        if (typeof details['expectedExcerpt'] === 'string') {
+          entry.expectedExcerpt = details['expectedExcerpt'];
+        }
+        if (typeof details['actualExcerpt'] === 'string') {
+          entry.actualExcerpt = details['actualExcerpt'];
+        }
+        if (typeof details['expectedPages'] === 'number') {
+          entry.expectedPages = details['expectedPages'];
+        }
+        if (typeof details['actualPages'] === 'number') {
+          entry.actualPages = details['actualPages'];
+        }
+      }
+      out.push(entry);
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }

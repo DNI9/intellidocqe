@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import type { BaselineSummary } from '../api/types';
-import { CopyableId } from '../components/CopyableId';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Modal } from '../components/Modal';
@@ -47,7 +46,7 @@ export function BaselinesPage() {
         setNextCursor(page.nextCursor);
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Failed to load baselines',
+          err instanceof Error ? err.message : 'Could not load approved PDFs',
         );
       } finally {
         setLoading(false);
@@ -69,14 +68,14 @@ export function BaselinesPage() {
         ...(newProjectId ? { projectId: newProjectId } : {}),
         ...(newDocType.trim() ? { documentType: newDocType.trim() } : {}),
       });
-      toast('Baseline created');
+      toast('Approved PDF created');
       setCreateOpen(false);
       setName('');
       setNewDocType('');
       navigate(`/baselines/${created.id}`);
     } catch (err) {
       toast(
-        err instanceof Error ? err.message : 'Could not create baseline',
+        err instanceof Error ? err.message : 'Could not create approved PDF',
         'error',
       );
     } finally {
@@ -88,9 +87,9 @@ export function BaselinesPage() {
     <>
       <div className="page-header">
         <div>
-          <h1>Baselines</h1>
+          <h1>Approved PDFs</h1>
           <p className="page-subtitle">
-            Logical golden PDF documents and their immutable approved revisions.
+            Golden reference PDFs used to check newly generated documents.
           </p>
         </div>
         <div className="page-actions">
@@ -112,7 +111,7 @@ export function BaselinesPage() {
             }}
           >
             <Plus size={14} strokeWidth={1.75} />
-            New baseline
+            New approved PDF
           </button>
         </div>
       </div>
@@ -125,7 +124,7 @@ export function BaselinesPage() {
             </label>
             <input
               id="bl-doctype"
-              className="input mono"
+              className="input"
               value={documentType}
               onChange={(e) => setDocumentType(e.target.value)}
               placeholder="invoice, policy…"
@@ -161,16 +160,19 @@ export function BaselinesPage() {
       <section className="sheet">
         {items.length === 0 ? (
           <EmptyState
-            title="No baselines found"
-            description="Create a baseline and upload an approved golden PDF revision to start running comparisons."
+            title="No approved PDFs yet"
+            description="Add a reference PDF and upload its first approved version to start comparing generated documents."
             action={
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                onClick={() => setCreateOpen(true)}
+                onClick={() => {
+                  setNewProjectId(selectedProjectId);
+                  setCreateOpen(true);
+                }}
               >
                 <Plus size={13} />
-                Create baseline
+                New approved PDF
               </button>
             }
           />
@@ -179,28 +181,35 @@ export function BaselinesPage() {
             <div
               className="table-scroll"
               role="region"
-              aria-label="Baselines table"
+              aria-label="Approved PDFs table"
               tabIndex={0}
             >
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Baseline</th>
+                    <th scope="col">Name</th>
                     <th scope="col">Document type</th>
                     <th scope="col" className="col-num">
-                      Revisions
+                      Versions
                     </th>
                     <th scope="col">Latest version</th>
                     <th scope="col">Status</th>
-                    <th scope="col">ID</th>
                     <th scope="col">Created</th>
                   </tr>
                 </thead>
                 <tbody>
                   {items.map((b) => (
-                    <tr key={b.id}>
+                    <tr
+                      key={b.id}
+                      className="cell-click"
+                      onClick={() => navigate(`/baselines/${b.id}`)}
+                    >
                       <td>
-                        <Link to={`/baselines/${b.id}`} className="row-link">
+                        <Link
+                          to={`/baselines/${b.id}`}
+                          className="row-link"
+                          onClick={(e) => e.stopPropagation()}
+                        >
                           {b.name}
                         </Link>
                       </td>
@@ -229,18 +238,15 @@ export function BaselinesPage() {
                           </span>
                         ) : (
                           <span style={{ color: 'var(--ink-muted)' }}>
-                            No PDF yet
+                            No PDF uploaded
                           </span>
                         )}
                       </td>
                       <td>
                         <StatusPill
                           status={b.archivedAt ? 'archived' : 'ready'}
-                          label={b.archivedAt ? 'archived' : 'active'}
+                          label={b.archivedAt ? 'Archived' : 'Active'}
                         />
-                      </td>
-                      <td>
-                        <CopyableId value={b.id} />
                       </td>
                       <td
                         className="num"
@@ -255,7 +261,7 @@ export function BaselinesPage() {
             </div>
             {nextCursor ? (
               <div className="table-footer">
-                <span>Showing {items.length} baselines</span>
+                <span>Showing {items.length} approved PDFs</span>
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
@@ -272,7 +278,7 @@ export function BaselinesPage() {
 
       <Modal
         open={createOpen}
-        title="New baseline"
+        title="New approved PDF"
         onClose={() => setCreateOpen(false)}
         footer={
           <>
@@ -289,7 +295,7 @@ export function BaselinesPage() {
               className="btn btn-primary"
               disabled={creating}
             >
-              {creating ? 'Creating…' : 'Create baseline'}
+              {creating ? 'Creating…' : 'Create'}
             </button>
           </>
         }
@@ -297,14 +303,14 @@ export function BaselinesPage() {
         <form id="new-bl-form" className="form-stack" onSubmit={handleCreate}>
           <div className="field">
             <label className="field-label" htmlFor="nb-name">
-              Baseline name
+              Name
             </label>
             <input
               id="nb-name"
               className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Policy issuance golden PDF"
+              placeholder="Monthly invoice template"
               required
               autoFocus
             />
@@ -319,10 +325,10 @@ export function BaselinesPage() {
               value={newProjectId}
               onChange={(e) => setNewProjectId(e.target.value)}
             >
-              <option value="">Unscoped (legacy / global)</option>
+              <option value="">Shared across projects</option>
               {projects.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.name} ({p.project_key})
+                  {p.name}
                 </option>
               ))}
             </select>
@@ -333,10 +339,10 @@ export function BaselinesPage() {
             </label>
             <input
               id="nb-doctype"
-              className="input mono"
+              className="input"
               value={newDocType}
               onChange={(e) => setNewDocType(e.target.value)}
-              placeholder="policy_pdf"
+              placeholder="invoice"
             />
           </div>
         </form>

@@ -6,7 +6,6 @@ import { BaselineDetailPage } from './pages/BaselineDetailPage';
 import { BaselinesPage } from './pages/BaselinesPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { ComparisonDetailPage } from './pages/ComparisonDetailPage';
-import { HistoryPage } from './pages/HistoryPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { RunsPage } from './pages/RunsPage';
 
@@ -17,14 +16,14 @@ export function App() {
         <AppShell>
           <Routes>
             <Route path="/" element={<OverviewPage />} />
-            <Route path="/catalog" element={<CatalogPage />} />
+            <Route path="/runs" element={<RunsPage />} />
+            <Route path="/history" element={<Navigate to="/runs" replace />} />
             <Route path="/baselines" element={<BaselinesPage />} />
             <Route
               path="/baselines/:baselineId"
               element={<BaselineDetailPage />}
             />
-            <Route path="/runs" element={<RunsPage />} />
-            <Route path="/history" element={<HistoryPage />} />
+            <Route path="/catalog" element={<CatalogPage />} />
             <Route
               path="/attempts/:attemptId"
               element={<AttemptDetailPage />}

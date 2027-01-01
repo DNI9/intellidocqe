@@ -1,16 +1,16 @@
-import { Archive, Plus, RefreshCw, Search } from 'lucide-react';
+import { Archive, Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../api/client';
-import type { MvpRecord, ProjectTreeNode, ResolvedTag } from '../api/types';
-import { CopyableId } from '../components/CopyableId';
+import type { MvpRecord, ProjectTreeNode } from '../api/types';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { Modal } from '../components/Modal';
 import { StatusPill } from '../components/StatusPill';
 import { Tabs } from '../components/Tabs';
 import { useApp } from '../context/AppContext';
+import { slugifyKey } from '../lib/format';
 
-type CatalogTab = 'hierarchy' | 'bindings' | 'testdata' | 'projects';
+type CatalogTab = 'sections' | 'tags' | 'projects';
 
 function flattenTree(
   nodes: ProjectTreeNode[],
@@ -26,7 +26,7 @@ function flattenTree(
 
 export function CatalogPage() {
   const { projects, selectedProjectId, refreshProjects, toast } = useApp();
-  const [tab, setTab] = useState<CatalogTab>('hierarchy');
+  const [tab, setTab] = useState<CatalogTab>('sections');
   const [error, setError] = useState<string | null>(null);
   const [includeArchived, setIncludeArchived] = useState(false);
 
@@ -34,38 +34,28 @@ export function CatalogPage() {
   const [tree, setTree] = useState<ProjectTreeNode[]>([]);
   const [testCases, setTestCases] = useState<MvpRecord[]>([]);
   const [bindings, setBindings] = useState<MvpRecord[]>([]);
-  const [dataSets, setDataSets] = useState<MvpRecord[]>([]);
-  const [dataVersions, setDataVersions] = useState<MvpRecord[]>([]);
 
-  // Modals
   const [modal, setModal] = useState<
-    | null
-    | 'project'
-    | 'nodeType'
-    | 'node'
-    | 'testCase'
-    | 'binding'
-    | 'dataSet'
-    | 'dataVersion'
+    null | 'project' | 'nodeType' | 'node' | 'testCase' | 'binding'
   >(null);
   const [submitting, setSubmitting] = useState(false);
 
-  // Forms
-  const [projectKey, setProjectKey] = useState('');
+  // Forms (keys auto-derived from name when blank)
   const [projectName, setProjectName] = useState('');
+  const [projectKey, setProjectKey] = useState('');
 
-  const [typeKey, setTypeKey] = useState('');
   const [typeLabel, setTypeLabel] = useState('');
+  const [typeKey, setTypeKey] = useState('');
   const [typeDepth, setTypeDepth] = useState('1');
 
   const [nodeParentId, setNodeParentId] = useState('');
   const [nodeTypeId, setNodeTypeId] = useState('');
-  const [nodeKey, setNodeKey] = useState('');
   const [nodeName, setNodeName] = useState('');
+  const [nodeKey, setNodeKey] = useState('');
 
   const [caseNodeId, setCaseNodeId] = useState('');
-  const [caseKey, setCaseKey] = useState('');
   const [caseName, setCaseName] = useState('');
+  const [caseKey, setCaseKey] = useState('');
 
   const [bindCaseId, setBindCaseId] = useState('');
   const [bindFw, setBindFw] = useState('cucumber-jvm');
@@ -73,34 +63,18 @@ export function CatalogPage() {
   const [bindScenarioKey, setBindScenarioKey] = useState('');
   const [bindTag, setBindTag] = useState('');
 
-  const [resolveFw, setResolveFw] = useState('cucumber-jvm');
-  const [resolveRepo, setResolveRepo] = useState('qe-suite');
-  const [resolveTagStr, setResolveTagStr] = useState('');
-  const [resolved, setResolved] = useState<ResolvedTag | null>(null);
-  const [resolveError, setResolveError] = useState<string | null>(null);
-
-  const [dsKey, setDsKey] = useState('');
-  const [dsName, setDsName] = useState('');
-
-  const [dvSetId, setDvSetId] = useState('');
-  const [dvVersion, setDvVersion] = useState('1');
-  const [dvSha, setDvSha] = useState('');
-  const [dvSchema, setDvSchema] = useState('v1');
-
   const loadAll = useCallback(async () => {
     setError(null);
     if (!selectedProjectId) return;
     try {
-      const [nt, tr, tc, ds] = await Promise.all([
+      const [nt, tr, tc] = await Promise.all([
         api.listResource('project_node_types', selectedProjectId),
         api.getProjectTree(selectedProjectId, includeArchived),
         api.listResource('test_cases', selectedProjectId),
-        api.listResource('test_data_sets', selectedProjectId),
       ]);
       setNodeTypes(nt);
       setTree(tr.nodes);
       setTestCases(tc);
-      setDataSets(ds);
 
       const caseIds = new Set(tc.map((c) => String(c['id'])));
       const allBindings: MvpRecord[] = [];
@@ -117,18 +91,10 @@ export function CatalogPage() {
         bCursor = res.nextCursor;
       }
       setBindings(allBindings);
-
-      const versionPages = await Promise.all(
-        ds.map((s) =>
-          api.listMvpHistory('test_data_versions', {
-            dataSetId: String(s['id']),
-            limit: 100,
-          }),
-        ),
-      );
-      setDataVersions(versionPages.flatMap((p) => p.items));
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load catalog');
+      setError(
+        err instanceof Error ? err.message : 'Could not load test cases',
+      );
     }
   }, [selectedProjectId, includeArchived]);
 
@@ -140,6 +106,11 @@ export function CatalogPage() {
   const activeCases = testCases.filter(
     (c) => includeArchived || !c['archived_at'],
   );
+  const linkableCases = testCases.filter((c) => !c['archived_at']);
+  const nodeNameById = new Map(flatNodes.map((n) => [n.node.id, n.node.name]));
+  const caseNameById = new Map(
+    testCases.map((c) => [String(c['id']), String(c['name'])]),
+  );
 
   async function submitForm(e: React.FormEvent, action: () => Promise<void>) {
     e.preventDefault();
@@ -149,7 +120,7 @@ export function CatalogPage() {
       setModal(null);
       await loadAll();
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Operation failed', 'error');
+      toast(err instanceof Error ? err.message : 'Could not save', 'error');
     } finally {
       setSubmitting(false);
     }
@@ -158,31 +129,21 @@ export function CatalogPage() {
   async function handleArchive(
     resource: 'projects' | 'project_nodes' | 'test_cases',
     id: string,
+    label: string,
   ) {
     try {
       await api.archiveMvpResource(resource, id);
-      toast('Record archived');
-      if (resource === 'projects') await refreshProjects();
-      await loadAll();
+      toast(`${label} archived`);
+      if (resource === 'projects') {
+        await refreshProjects();
+      } else {
+        await loadAll();
+      }
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Archive failed', 'error');
-    }
-  }
-
-  async function handleResolve(e: React.FormEvent) {
-    e.preventDefault();
-    setResolveError(null);
-    setResolved(null);
-    try {
-      const res = await api.resolveTag({
-        framework: resolveFw.trim(),
-        repository: resolveRepo.trim(),
-        tag: resolveTagStr.trim(),
-        includeArchived,
-      });
-      setResolved(res);
-    } catch (err) {
-      setResolveError(err instanceof Error ? err.message : 'Binding not found');
+      toast(
+        err instanceof Error ? err.message : `Could not archive ${label}`,
+        'error',
+      );
     }
   }
 
@@ -190,10 +151,9 @@ export function CatalogPage() {
     <>
       <div className="page-header">
         <div>
-          <h1>Catalog</h1>
+          <h1>Test Cases</h1>
           <p className="page-subtitle">
-            Manage projects, hierarchy levels, test cases, automation tag
-            bindings, and versioned test data.
+            Organize projects, sections, test cases, and their linked test tags.
           </p>
         </div>
         <div className="page-actions">
@@ -204,7 +164,7 @@ export function CatalogPage() {
               checked={includeArchived}
               onChange={(e) => setIncludeArchived(e.target.checked)}
             />
-            Include archived
+            Show archived
           </label>
           <button
             type="button"
@@ -218,8 +178,8 @@ export function CatalogPage() {
             type="button"
             className="btn btn-primary"
             onClick={() => {
-              setProjectKey('');
               setProjectName('');
+              setProjectKey('');
               setModal('project');
             }}
           >
@@ -234,420 +194,339 @@ export function CatalogPage() {
       ) : null}
 
       <Tabs
-        label="Catalog sections"
+        label="Test cases sections"
         activeId={tab}
         onChange={setTab}
         items={[
           {
-            id: 'hierarchy',
-            label: 'Hierarchy & Cases',
-            count: flatNodes.length,
+            id: 'sections',
+            label: 'Sections & Cases',
+            count: activeCases.length,
           },
-          { id: 'bindings', label: 'Bindings & Tags', count: bindings.length },
-          { id: 'testdata', label: 'Test Data', count: dataSets.length },
+          { id: 'tags', label: 'Linked tags', count: bindings.length },
           { id: 'projects', label: 'Projects', count: projects.length },
         ]}
       />
 
-      {!selectedProjectId && tab !== 'projects' ? (
-        <div className="sheet">
-          <EmptyState
-            title="Select or create a project"
-            description="Hierarchy, test cases, bindings, and test data are scoped to a project."
-            action={
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setModal('project')}
-              >
-                Create project
-              </button>
-            }
-          />
-        </div>
-      ) : null}
-
-      {selectedProjectId && tab === 'hierarchy' ? (
-        <div className="form-stack" style={{ gap: 20 }}>
-          <section className="sheet">
-            <div className="sheet-header">
-              <div>
-                <h2 className="sheet-title">Hierarchy levels (node types)</h2>
-                <p className="sheet-desc">
-                  Define depth-ordered taxonomy (e.g. Product → Module →
-                  Feature).
-                </p>
+      {tab === 'sections' ? (
+        !selectedProjectId ? (
+          <div className="sheet">
+            <EmptyState
+              title="No project selected"
+              description="Create a project to organize sections and test cases."
+              action={
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setModal('project')}
+                >
+                  <Plus size={13} />
+                  New project
+                </button>
+              }
+            />
+          </div>
+        ) : (
+          <div className="form-stack" style={{ gap: 20 }}>
+            <section className="sheet">
+              <div className="sheet-header">
+                <div>
+                  <h2 className="sheet-title">Sections</h2>
+                  <p className="sheet-desc">
+                    Group related test cases by area or document type.
+                  </p>
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => {
+                      setTypeLabel('');
+                      setTypeKey('');
+                      setTypeDepth(String(Math.min(nodeTypes.length + 1, 12)));
+                      setModal('nodeType');
+                    }}
+                  >
+                    <Plus size={13} />
+                    Add level
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={nodeTypes.length === 0}
+                    onClick={() => {
+                      setNodeTypeId(String(nodeTypes[0]?.['id'] ?? ''));
+                      setNodeParentId('');
+                      setNodeName('');
+                      setNodeKey('');
+                      setModal('node');
+                    }}
+                  >
+                    <Plus size={13} />
+                    Add section
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setTypeKey('');
-                  setTypeLabel('');
-                  setTypeDepth(String(nodeTypes.length + 1));
-                  setModal('nodeType');
-                }}
-              >
-                <Plus size={13} />
-                Add level
-              </button>
-            </div>
-            {nodeTypes.length === 0 ? (
-              <EmptyState
-                title="No levels defined"
-                description="Add at least one level before creating hierarchy nodes."
-              />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Depth</th>
-                      <th scope="col">Key</th>
-                      <th scope="col">Label</th>
-                      <th scope="col">ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {[...nodeTypes]
-                      .sort((a, b) => Number(a['depth']) - Number(b['depth']))
-                      .map((nt) => (
-                        <tr key={String(nt['id'])}>
-                          <td className="num">{String(nt['depth'])}</td>
-                          <td className="mono">{String(nt['type_key'])}</td>
-                          <td>{String(nt['label'])}</td>
-                          <td>
-                            <CopyableId value={String(nt['id'])} />
-                          </td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="sheet">
-            <div className="sheet-header">
-              <div>
-                <h2 className="sheet-title">Hierarchy tree</h2>
-                <p className="sheet-desc">
-                  Nested organization tree for the active project.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={nodeTypes.length === 0}
-                onClick={() => {
-                  setNodeParentId('');
-                  setNodeTypeId(String(nodeTypes[0]?.['id'] ?? ''));
-                  setNodeKey('');
-                  setNodeName('');
-                  setModal('node');
-                }}
-              >
-                <Plus size={13} />
-                Add node
-              </button>
-            </div>
-            {flatNodes.length === 0 ? (
-              <EmptyState
-                title="No nodes yet"
-                description="Create root or nested nodes using your defined levels."
-              />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Node</th>
-                      <th scope="col">Key</th>
-                      <th scope="col">Level</th>
-                      <th scope="col">ID</th>
-                      <th scope="col" className="col-num">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {flatNodes.map(({ node, indent }) => (
-                      <tr key={node.id}>
-                        <td>
-                          <span className="tree-row-label">
-                            <span
-                              className="tree-indent"
-                              style={{ inlineSize: indent * 18 }}
-                            />
-                            <span style={{ fontWeight: 500 }}>{node.name}</span>
-                            {node.archivedAt ? (
-                              <StatusPill status="archived" />
-                            ) : null}
-                          </span>
-                        </td>
-                        <td className="mono">{node.nodeKey}</td>
-                        <td>
-                          <span className="tag-chip">
-                            {node.nodeType.label}
-                          </span>
-                        </td>
-                        <td>
-                          <CopyableId value={node.id} />
-                        </td>
-                        <td className="col-num">
-                          {!node.archivedAt ? (
-                            <button
-                              type="button"
-                              className="btn btn-ghost btn-sm"
-                              onClick={() =>
-                                void handleArchive('project_nodes', node.id)
-                              }
-                            >
-                              <Archive size={13} />
-                              Archive
-                            </button>
-                          ) : null}
-                        </td>
+              {nodeTypes.length === 0 ? (
+                <EmptyState
+                  title="Start by adding a section level"
+                  description="For example, add a level named Module or Folder before creating sections."
+                  action={
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setTypeLabel('Module');
+                        setTypeKey('');
+                        setTypeDepth('1');
+                        setModal('nodeType');
+                      }}
+                    >
+                      <Plus size={13} />
+                      Add level
+                    </button>
+                  }
+                />
+              ) : flatNodes.length === 0 ? (
+                <EmptyState
+                  title="No sections yet"
+                  description="Add your first section (for example, Invoices) to group test cases."
+                  action={
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => {
+                        setNodeTypeId(String(nodeTypes[0]?.['id'] ?? ''));
+                        setNodeParentId('');
+                        setNodeName('');
+                        setNodeKey('');
+                        setModal('node');
+                      }}
+                    >
+                      <Plus size={13} />
+                      Add section
+                    </button>
+                  }
+                />
+              ) : (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Level</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" style={{ inlineSize: 96 }} />
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="sheet">
-            <div className="sheet-header">
-              <div>
-                <h2 className="sheet-title">Test cases</h2>
-                <p className="sheet-desc">
-                  Logical document validation cases anchored to leaf or parent
-                  nodes.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={flatNodes.length === 0}
-                onClick={() => {
-                  setCaseNodeId(flatNodes[0]?.node.id ?? '');
-                  setCaseKey('');
-                  setCaseName('');
-                  setModal('testCase');
-                }}
-              >
-                <Plus size={13} />
-                Add test case
-              </button>
-            </div>
-            {activeCases.length === 0 ? (
-              <EmptyState
-                title="No test cases"
-                description="Create a test case under a hierarchy node to link automation runs."
-              />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Test case</th>
-                      <th scope="col">Case key</th>
-                      <th scope="col">Node</th>
-                      <th scope="col">ID</th>
-                      <th scope="col" className="col-num">
-                        Actions
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {activeCases.map((tc) => {
-                      const nodeNameMatch = flatNodes.find(
-                        (x) => x.node.id === String(tc['node_id']),
-                      )?.node.name;
-                      return (
-                        <tr key={String(tc['id'])}>
-                          <td style={{ fontWeight: 500 }}>
-                            {String(tc['name'])}{' '}
-                            {tc['archived_at'] ? (
-                              <StatusPill status="archived" />
-                            ) : null}
-                          </td>
-                          <td className="mono">{String(tc['case_key'])}</td>
+                    </thead>
+                    <tbody>
+                      {flatNodes.map(({ node, indent }) => (
+                        <tr key={node.id}>
                           <td>
-                            {nodeNameMatch ?? (
-                              <CopyableId value={String(tc['node_id'])} />
-                            )}
+                            <span className="tree-row-label">
+                              <span
+                                className="tree-indent"
+                                style={{ inlineSize: indent * 18 }}
+                              />
+                              <span style={{ fontWeight: 500 }}>
+                                {node.name}
+                              </span>
+                            </span>
                           </td>
                           <td>
-                            <CopyableId value={String(tc['id'])} />
+                            <span className="tag-chip">
+                              {node.nodeType.label}
+                            </span>
                           </td>
-                          <td className="col-num">
-                            {!tc['archived_at'] ? (
+                          <td>
+                            <StatusPill
+                              status={node.archivedAt ? 'archived' : 'ready'}
+                              label={node.archivedAt ? 'Archived' : 'Active'}
+                            />
+                          </td>
+                          <td style={{ textAlign: 'end' }}>
+                            {!node.archivedAt ? (
                               <button
                                 type="button"
                                 className="btn btn-ghost btn-sm"
+                                aria-label={`Archive ${node.name}`}
                                 onClick={() =>
                                   void handleArchive(
-                                    'test_cases',
-                                    String(tc['id']),
+                                    'project_nodes',
+                                    node.id,
+                                    node.name,
                                   )
                                 }
                               >
                                 <Archive size={13} />
-                                Archive
                               </button>
                             ) : null}
                           </td>
                         </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+
+            <section className="sheet">
+              <div className="sheet-header">
+                <div>
+                  <h2 className="sheet-title">Test cases</h2>
+                  <p className="sheet-desc">
+                    Individual checks tracked across automated test runs.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={flatNodes.length === 0}
+                  onClick={() => {
+                    setCaseNodeId(flatNodes[0]?.node.id ?? '');
+                    setCaseName('');
+                    setCaseKey('');
+                    setModal('testCase');
+                  }}
+                >
+                  <Plus size={13} />
+                  Add test case
+                </button>
               </div>
-            )}
-          </section>
-        </div>
+              {activeCases.length === 0 ? (
+                <EmptyState
+                  title="No test cases yet"
+                  description={
+                    flatNodes.length === 0
+                      ? 'Create a section above first, then add test cases.'
+                      : 'Add a test case to start tracking runs and PDF checks.'
+                  }
+                />
+              ) : (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">Name</th>
+                        <th scope="col">Section</th>
+                        <th scope="col">Status</th>
+                        <th scope="col" style={{ inlineSize: 96 }} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {activeCases.map((tc) => {
+                        const archived = Boolean(tc['archived_at']);
+                        const id = String(tc['id']);
+                        const name = String(tc['name']);
+                        const sectionName =
+                          nodeNameById.get(String(tc['node_id'])) ?? '—';
+                        return (
+                          <tr key={id}>
+                            <td style={{ fontWeight: 500 }}>{name}</td>
+                            <td>
+                              <span className="tag-chip">{sectionName}</span>
+                            </td>
+                            <td>
+                              <StatusPill
+                                status={archived ? 'archived' : 'ready'}
+                                label={archived ? 'Archived' : 'Active'}
+                              />
+                            </td>
+                            <td style={{ textAlign: 'end' }}>
+                              {!archived ? (
+                                <button
+                                  type="button"
+                                  className="btn btn-ghost btn-sm"
+                                  aria-label={`Archive ${name}`}
+                                  onClick={() =>
+                                    void handleArchive('test_cases', id, name)
+                                  }
+                                >
+                                  <Archive size={13} />
+                                </button>
+                              ) : null}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </div>
+        )
       ) : null}
 
-      {selectedProjectId && tab === 'bindings' ? (
-        <div className="form-stack" style={{ gap: 20 }}>
+      {tab === 'tags' ? (
+        !selectedProjectId ? (
+          <div className="sheet">
+            <EmptyState
+              title="No project selected"
+              description="Choose a project in the top bar to view linked test tags."
+            />
+          </div>
+        ) : (
           <section className="sheet">
             <div className="sheet-header">
               <div>
-                <h2 className="sheet-title">Resolve tag</h2>
+                <h2 className="sheet-title">Linked tags</h2>
                 <p className="sheet-desc">
-                  Test how an external framework tag maps to a test case and
-                  hierarchy path.
-                </p>
-              </div>
-            </div>
-            <div className="sheet-body form-stack">
-              <form className="filter-bar" onSubmit={handleResolve}>
-                <div className="field" style={{ inlineSize: 160 }}>
-                  <label className="field-label" htmlFor="res-fw">
-                    Framework
-                  </label>
-                  <input
-                    id="res-fw"
-                    className="input mono"
-                    value={resolveFw}
-                    onChange={(e) => setResolveFw(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field" style={{ inlineSize: 180 }}>
-                  <label className="field-label" htmlFor="res-repo">
-                    Repository
-                  </label>
-                  <input
-                    id="res-repo"
-                    className="input mono"
-                    value={resolveRepo}
-                    onChange={(e) => setResolveRepo(e.target.value)}
-                    required
-                  />
-                </div>
-                <div className="field" style={{ flex: '1 1 200px' }}>
-                  <label className="field-label" htmlFor="res-tag">
-                    Tag
-                  </label>
-                  <input
-                    id="res-tag"
-                    className="input mono"
-                    value={resolveTagStr}
-                    onChange={(e) => setResolveTagStr(e.target.value)}
-                    placeholder="@qe_case_invoice_01"
-                    required
-                  />
-                </div>
-                <button type="submit" className="btn btn-secondary">
-                  <Search size={14} />
-                  Resolve
-                </button>
-              </form>
-              {resolveError ? <ErrorBanner message={resolveError} /> : null}
-              {resolved ? (
-                <div className="info-banner" style={{ display: 'block' }}>
-                  <div
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div>
-                      <strong style={{ color: 'var(--ink-primary)' }}>
-                        {resolved.testCase.name}
-                      </strong>{' '}
-                      <span className="tag-chip">
-                        {resolved.testCase.caseKey}
-                      </span>
-                      <div style={{ marginTop: 4 }}>
-                        Path:{' '}
-                        {resolved.nodePath.map((n) => n.name).join(' / ') ||
-                          '—'}
-                      </div>
-                    </div>
-                    <CopyableId value={resolved.testCase.id} />
-                  </div>
-                </div>
-              ) : null}
-            </div>
-          </section>
-
-          <section className="sheet">
-            <div className="sheet-header">
-              <div>
-                <h2 className="sheet-title">Automation bindings</h2>
-                <p className="sheet-desc">
-                  Framework-agnostic mappings between external scenario tags and
-                  test cases.
+                  Connect each test case to the tag used in your automated test
+                  suite.
                 </p>
               </div>
               <button
                 type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={testCases.length === 0}
+                className="btn btn-primary btn-sm"
+                disabled={linkableCases.length === 0}
                 onClick={() => {
-                  setBindCaseId(String(testCases[0]?.['id'] ?? ''));
+                  setBindCaseId(String(linkableCases[0]?.['id'] ?? ''));
                   setBindScenarioKey('');
                   setBindTag('');
                   setModal('binding');
                 }}
               >
                 <Plus size={13} />
-                Add binding
+                Link tag
               </button>
             </div>
             {bindings.length === 0 ? (
               <EmptyState
-                title="No bindings yet"
-                description="Attach an external framework tag to any test case."
+                title="No linked tags yet"
+                description={
+                  linkableCases.length === 0
+                    ? 'Add an active test case first, then link its automation tag here.'
+                    : 'Link a test tag (for example, @invoice_pdf) to connect automated runs to a test case.'
+                }
               />
             ) : (
               <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th scope="col">Tag</th>
-                      <th scope="col">Framework</th>
-                      <th scope="col">Repository</th>
-                      <th scope="col">Scenario key</th>
                       <th scope="col">Test case</th>
+                      <th scope="col">Tag</th>
+                      <th scope="col">Scenario</th>
+                      <th scope="col">Framework</th>
                     </tr>
                   </thead>
                   <tbody>
                     {bindings.map((b) => (
                       <tr key={String(b['id'])}>
+                        <td style={{ fontWeight: 500 }}>
+                          {caseNameById.get(String(b['test_case_id'])) ?? '—'}
+                        </td>
                         <td>
                           <span className="tag-chip">{String(b['tag'])}</span>
                         </td>
-                        <td className="mono">{String(b['framework'])}</td>
-                        <td className="mono">{String(b['repository'])}</td>
-                        <td className="mono">{String(b['scenario_key'])}</td>
+                        <td style={{ color: 'var(--ink-secondary)' }}>
+                          {String(b['scenario_key'])}
+                        </td>
                         <td>
-                          <CopyableId value={String(b['test_case_id'])} />
+                          <span className="tag-chip">
+                            {String(b['framework'])}
+                          </span>
                         </td>
                       </tr>
                     ))}
@@ -656,144 +535,25 @@ export function CatalogPage() {
               </div>
             )}
           </section>
-        </div>
-      ) : null}
-
-      {selectedProjectId && tab === 'testdata' ? (
-        <div className="form-stack" style={{ gap: 20 }}>
-          <section className="sheet">
-            <div className="sheet-header">
-              <div>
-                <h2 className="sheet-title">Test data sets</h2>
-                <p className="sheet-desc">
-                  Logical payload definitions referenced by immutable versions.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setDsKey('');
-                  setDsName('');
-                  setModal('dataSet');
-                }}
-              >
-                <Plus size={13} />
-                Add data set
-              </button>
-            </div>
-            {dataSets.length === 0 ? (
-              <EmptyState
-                title="No test data sets"
-                description="Create a logical data set to version payloads for repeatable runs."
-              />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Name</th>
-                      <th scope="col">Key</th>
-                      <th scope="col">ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dataSets.map((s) => (
-                      <tr key={String(s['id'])}>
-                        <td style={{ fontWeight: 500 }}>{String(s['name'])}</td>
-                        <td className="mono">{String(s['data_key'])}</td>
-                        <td>
-                          <CopyableId value={String(s['id'])} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-
-          <section className="sheet">
-            <div className="sheet-header">
-              <div>
-                <h2 className="sheet-title">Immutable data versions</h2>
-                <p className="sheet-desc">
-                  Pin a version ID onto a scenario attempt for reproducibility.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                disabled={dataSets.length === 0}
-                onClick={() => {
-                  setDvSetId(String(dataSets[0]?.['id'] ?? ''));
-                  setDvVersion('1');
-                  setDvSha('');
-                  setDvSchema('v1');
-                  setModal('dataVersion');
-                }}
-              >
-                <Plus size={13} />
-                Add version
-              </button>
-            </div>
-            {dataVersions.length === 0 ? (
-              <EmptyState
-                title="No versions yet"
-                description="Register a SHA-256 checksummed data version."
-              />
-            ) : (
-              <div className="table-scroll">
-                <table className="data-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Data set</th>
-                      <th scope="col" className="col-num">
-                        Version
-                      </th>
-                      <th scope="col">Schema</th>
-                      <th scope="col">Payload SHA-256</th>
-                      <th scope="col">ID</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {dataVersions.map((v) => (
-                      <tr key={String(v['id'])}>
-                        <td>
-                          <CopyableId value={String(v['data_set_id'])} />
-                        </td>
-                        <td className="col-num mono">
-                          v{String(v['version'])}
-                        </td>
-                        <td className="mono">{String(v['schema_version'])}</td>
-                        <td>
-                          <CopyableId
-                            value={String(v['payload_sha256'])}
-                            length={12}
-                          />
-                        </td>
-                        <td>
-                          <CopyableId value={String(v['id'])} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
+        )
       ) : null}
 
       {tab === 'projects' ? (
         <section className="sheet">
-          <div className="sheet-header">
-            <h2 className="sheet-title">All projects</h2>
-          </div>
           {projects.length === 0 ? (
             <EmptyState
-              title="No projects"
-              description="Create your first project to get started."
+              title="No projects yet"
+              description="Create a project to start organizing test cases."
+              action={
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  onClick={() => setModal('project')}
+                >
+                  <Plus size={13} />
+                  New project
+                </button>
+              }
             />
           ) : (
             <div className="table-scroll">
@@ -803,35 +563,33 @@ export function CatalogPage() {
                     <th scope="col">Name</th>
                     <th scope="col">Key</th>
                     <th scope="col">Status</th>
-                    <th scope="col">ID</th>
-                    <th scope="col" className="col-num">
-                      Actions
-                    </th>
+                    <th scope="col" style={{ inlineSize: 96 }} />
                   </tr>
                 </thead>
                 <tbody>
                   {projects.map((p) => (
                     <tr key={p.id}>
                       <td style={{ fontWeight: 500 }}>{p.name}</td>
-                      <td className="mono">{p.project_key}</td>
+                      <td>
+                        <span className="tag-chip">{p.project_key}</span>
+                      </td>
                       <td>
                         <StatusPill
                           status={p.archived_at ? 'archived' : 'ready'}
-                          label={p.archived_at ? 'archived' : 'active'}
+                          label={p.archived_at ? 'Archived' : 'Active'}
                         />
                       </td>
-                      <td>
-                        <CopyableId value={p.id} />
-                      </td>
-                      <td className="col-num">
+                      <td style={{ textAlign: 'end' }}>
                         {!p.archived_at ? (
                           <button
                             type="button"
                             className="btn btn-ghost btn-sm"
-                            onClick={() => void handleArchive('projects', p.id)}
+                            aria-label={`Archive ${p.name}`}
+                            onClick={() =>
+                              void handleArchive('projects', p.id, p.name)
+                            }
                           >
                             <Archive size={13} />
-                            Archive
                           </button>
                         ) : null}
                       </td>
@@ -844,7 +602,7 @@ export function CatalogPage() {
         </section>
       ) : null}
 
-      {/* Modals */}
+      {/* New project modal */}
       <Modal
         open={modal === 'project'}
         title="New project"
@@ -864,7 +622,7 @@ export function CatalogPage() {
               className="btn btn-primary"
               disabled={submitting}
             >
-              Create
+              {submitting ? 'Saving…' : 'Create project'}
             </button>
           </>
         }
@@ -874,46 +632,65 @@ export function CatalogPage() {
           className="form-stack"
           onSubmit={(e) =>
             void submitForm(e, async () => {
-              const row = await api.createResource<{ id: string }>('projects', {
-                project_key: projectKey.trim(),
-                name: projectName.trim(),
-              });
+              const resolvedKey =
+                projectKey.trim() ||
+                slugifyKey(projectName, { separator: '_', uppercase: true });
+              if (!resolvedKey) {
+                throw new Error('Please enter a valid project name');
+              }
+              const created = await api.createResource<{ id: string }>(
+                'projects',
+                { project_key: resolvedKey, name: projectName.trim() },
+              );
               toast('Project created');
-              await refreshProjects(row.id);
+              await refreshProjects(created.id);
             })
           }
         >
           <div className="field">
-            <label className="field-label" htmlFor="p-key">
-              Project key
+            <label className="field-label" htmlFor="cat-proj-name">
+              Project name
             </label>
             <input
-              id="p-key"
-              className="input mono"
-              value={projectKey}
-              onChange={(e) => setProjectKey(e.target.value)}
+              id="cat-proj-name"
+              className="input"
+              value={projectName}
+              onChange={(e) => setProjectName(e.target.value)}
+              placeholder="Payments PDF Suite"
               required
               autoFocus
             />
           </div>
-          <div className="field">
-            <label className="field-label" htmlFor="p-name">
-              Name
-            </label>
-            <input
-              id="p-name"
-              className="input"
-              value={projectName}
-              onChange={(e) => setProjectName(e.target.value)}
-              required
-            />
-          </div>
+          <details>
+            <summary className="details-summary">Advanced</summary>
+            <div className="field" style={{ marginBlockStart: 10 }}>
+              <label className="field-label" htmlFor="cat-proj-key">
+                Project key (optional)
+              </label>
+              <input
+                id="cat-proj-key"
+                className="input mono"
+                value={projectKey}
+                onChange={(e) => setProjectKey(e.target.value)}
+                placeholder={
+                  slugifyKey(projectName, {
+                    separator: '_',
+                    uppercase: true,
+                  }) || 'PAYMENTS_PDF_SUITE'
+                }
+              />
+              <span className="field-hint">
+                Generated automatically from the name if left blank.
+              </span>
+            </div>
+          </details>
         </form>
       </Modal>
 
+      {/* Add section level modal */}
       <Modal
         open={modal === 'nodeType'}
-        title="Add hierarchy level"
+        title="Add section level"
         onClose={() => setModal(null)}
         footer={
           <>
@@ -930,7 +707,7 @@ export function CatalogPage() {
               className="btn btn-primary"
               disabled={submitting}
             >
-              Add level
+              {submitting ? 'Saving…' : 'Save level'}
             </button>
           </>
         }
@@ -940,33 +717,24 @@ export function CatalogPage() {
           className="form-stack"
           onSubmit={(e) =>
             void submitForm(e, async () => {
+              const resolvedKey =
+                typeKey.trim() || slugifyKey(typeLabel, { separator: '_' });
+              if (!resolvedKey) {
+                throw new Error('Please enter a valid level name');
+              }
               await api.createResource('project_node_types', {
                 project_id: selectedProjectId,
-                type_key: typeKey.trim(),
+                type_key: resolvedKey,
                 label: typeLabel.trim(),
                 depth: Number(typeDepth),
               });
-              toast('Hierarchy level added');
+              toast('Section level added');
             })
           }
         >
           <div className="field">
-            <label className="field-label" htmlFor="nt-key">
-              Type key
-            </label>
-            <input
-              id="nt-key"
-              className="input mono"
-              value={typeKey}
-              onChange={(e) => setTypeKey(e.target.value)}
-              placeholder="module"
-              required
-              autoFocus
-            />
-          </div>
-          <div className="field">
             <label className="field-label" htmlFor="nt-label">
-              Label
+              Level name
             </label>
             <input
               id="nt-label"
@@ -975,29 +743,48 @@ export function CatalogPage() {
               onChange={(e) => setTypeLabel(e.target.value)}
               placeholder="Module"
               required
+              autoFocus
             />
           </div>
           <div className="field">
             <label className="field-label" htmlFor="nt-depth">
-              Depth (1–12)
+              Level order (1 is top level)
             </label>
             <input
               id="nt-depth"
-              className="input num"
               type="number"
               min={1}
               max={12}
+              className="input num"
               value={typeDepth}
               onChange={(e) => setTypeDepth(e.target.value)}
               required
             />
           </div>
+          <details>
+            <summary className="details-summary">Advanced</summary>
+            <div className="field" style={{ marginBlockStart: 10 }}>
+              <label className="field-label" htmlFor="nt-key">
+                Level key (optional)
+              </label>
+              <input
+                id="nt-key"
+                className="input mono"
+                value={typeKey}
+                onChange={(e) => setTypeKey(e.target.value)}
+                placeholder={
+                  slugifyKey(typeLabel, { separator: '_' }) || 'module'
+                }
+              />
+            </div>
+          </details>
         </form>
       </Modal>
 
+      {/* Add section modal */}
       <Modal
         open={modal === 'node'}
-        title="Add hierarchy node"
+        title="Add section"
         onClose={() => setModal(null)}
         footer={
           <>
@@ -1014,7 +801,7 @@ export function CatalogPage() {
               className="btn btn-primary"
               disabled={submitting}
             >
-              Add node
+              {submitting ? 'Saving…' : 'Save section'}
             </button>
           </>
         }
@@ -1024,81 +811,92 @@ export function CatalogPage() {
           className="form-stack"
           onSubmit={(e) =>
             void submitForm(e, async () => {
+              const resolvedKey = nodeKey.trim() || slugifyKey(nodeName);
+              if (!resolvedKey) {
+                throw new Error('Please enter a valid section name');
+              }
               await api.createResource('project_nodes', {
                 project_id: selectedProjectId,
                 node_type_id: nodeTypeId,
-                parent_id: nodeParentId || null,
-                node_key: nodeKey.trim(),
+                ...(nodeParentId ? { parent_id: nodeParentId } : {}),
+                node_key: resolvedKey,
                 name: nodeName.trim(),
               });
-              toast('Node added');
+              toast('Section added');
             })
           }
         >
           <div className="field">
-            <label className="field-label" htmlFor="n-type">
-              Level
-            </label>
-            <select
-              id="n-type"
-              className="select"
-              value={nodeTypeId}
-              onChange={(e) => setNodeTypeId(e.target.value)}
-              required
-            >
-              {nodeTypes.map((nt) => (
-                <option key={String(nt['id'])} value={String(nt['id'])}>
-                  Depth {String(nt['depth'])} — {String(nt['label'])}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="n-parent">
-              Parent node (optional for depth 1)
-            </label>
-            <select
-              id="n-parent"
-              className="select"
-              value={nodeParentId}
-              onChange={(e) => setNodeParentId(e.target.value)}
-            >
-              <option value="">None (root)</option>
-              {flatNodes.map(({ node, indent }) => (
-                <option key={node.id} value={node.id}>
-                  {'— '.repeat(indent)}
-                  {node.name} ({node.nodeType.label})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="n-key">
-              Node key
+            <label className="field-label" htmlFor="nd-name">
+              Section name
             </label>
             <input
-              id="n-key"
-              className="input mono"
-              value={nodeKey}
-              onChange={(e) => setNodeKey(e.target.value)}
-              required
-            />
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="n-name">
-              Name
-            </label>
-            <input
-              id="n-name"
+              id="nd-name"
               className="input"
               value={nodeName}
               onChange={(e) => setNodeName(e.target.value)}
+              placeholder="Invoices"
               required
+              autoFocus
             />
           </div>
+          <div className="form-grid">
+            <div className="field">
+              <label className="field-label" htmlFor="nd-type">
+                Level
+              </label>
+              <select
+                id="nd-type"
+                className="select"
+                value={nodeTypeId}
+                onChange={(e) => setNodeTypeId(e.target.value)}
+                required
+              >
+                {nodeTypes.map((nt) => (
+                  <option key={String(nt['id'])} value={String(nt['id'])}>
+                    {String(nt['label'])}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="nd-parent">
+                Parent section (optional)
+              </label>
+              <select
+                id="nd-parent"
+                className="select"
+                value={nodeParentId}
+                onChange={(e) => setNodeParentId(e.target.value)}
+              >
+                <option value="">None (top level)</option>
+                {flatNodes.map(({ node }) => (
+                  <option key={node.id} value={node.id}>
+                    {node.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <details>
+            <summary className="details-summary">Advanced</summary>
+            <div className="field" style={{ marginBlockStart: 10 }}>
+              <label className="field-label" htmlFor="nd-key">
+                Section key (optional)
+              </label>
+              <input
+                id="nd-key"
+                className="input mono"
+                value={nodeKey}
+                onChange={(e) => setNodeKey(e.target.value)}
+                placeholder={slugifyKey(nodeName) || 'invoices'}
+              />
+            </div>
+          </details>
         </form>
       </Modal>
 
+      {/* Add test case modal */}
       <Modal
         open={modal === 'testCase'}
         title="Add test case"
@@ -1118,7 +916,7 @@ export function CatalogPage() {
               className="btn btn-primary"
               disabled={submitting}
             >
-              Create test case
+              {submitting ? 'Saving…' : 'Save test case'}
             </button>
           </>
         }
@@ -1128,19 +926,39 @@ export function CatalogPage() {
           className="form-stack"
           onSubmit={(e) =>
             void submitForm(e, async () => {
+              const resolvedKey =
+                caseKey.trim() ||
+                slugifyKey(caseName, { separator: '_', uppercase: true });
+              if (!resolvedKey) {
+                throw new Error('Please enter a valid test case name');
+              }
               await api.createResource('test_cases', {
                 project_id: selectedProjectId,
                 node_id: caseNodeId,
-                case_key: caseKey.trim(),
+                case_key: resolvedKey,
                 name: caseName.trim(),
               });
-              toast('Test case created');
+              toast('Test case added');
             })
           }
         >
           <div className="field">
+            <label className="field-label" htmlFor="tc-name">
+              Test case name
+            </label>
+            <input
+              id="tc-name"
+              className="input"
+              value={caseName}
+              onChange={(e) => setCaseName(e.target.value)}
+              placeholder="Monthly invoice matches approved PDF"
+              required
+              autoFocus
+            />
+          </div>
+          <div className="field">
             <label className="field-label" htmlFor="tc-node">
-              Hierarchy node
+              Section
             </label>
             <select
               id="tc-node"
@@ -1149,46 +967,38 @@ export function CatalogPage() {
               onChange={(e) => setCaseNodeId(e.target.value)}
               required
             >
-              {flatNodes.map(({ node, indent }) => (
+              {flatNodes.map(({ node }) => (
                 <option key={node.id} value={node.id}>
-                  {'— '.repeat(indent)}
                   {node.name}
                 </option>
               ))}
             </select>
           </div>
-          <div className="field">
-            <label className="field-label" htmlFor="tc-key">
-              Case key
-            </label>
-            <input
-              id="tc-key"
-              className="input mono"
-              value={caseKey}
-              onChange={(e) => setCaseKey(e.target.value)}
-              placeholder="TC_INVOICE_PDF"
-              required
-            />
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="tc-name">
-              Name
-            </label>
-            <input
-              id="tc-name"
-              className="input"
-              value={caseName}
-              onChange={(e) => setCaseName(e.target.value)}
-              placeholder="Monthly invoice PDF matches baseline"
-              required
-            />
-          </div>
+          <details>
+            <summary className="details-summary">Advanced</summary>
+            <div className="field" style={{ marginBlockStart: 10 }}>
+              <label className="field-label" htmlFor="tc-key">
+                Test case key (optional)
+              </label>
+              <input
+                id="tc-key"
+                className="input mono"
+                value={caseKey}
+                onChange={(e) => setCaseKey(e.target.value)}
+                placeholder={
+                  slugifyKey(caseName, { separator: '_', uppercase: true }) ||
+                  'TC_MONTHLY_INVOICE'
+                }
+              />
+            </div>
+          </details>
         </form>
       </Modal>
 
+      {/* Link tag modal */}
       <Modal
         open={modal === 'binding'}
-        title="Add automation binding"
+        title="Link test tag"
         onClose={() => setModal(null)}
         footer={
           <>
@@ -1205,7 +1015,7 @@ export function CatalogPage() {
               className="btn btn-primary"
               disabled={submitting}
             >
-              Save binding
+              {submitting ? 'Saving…' : 'Link tag'}
             </button>
           </>
         }
@@ -1222,247 +1032,84 @@ export function CatalogPage() {
                 scenario_key: bindScenarioKey.trim(),
                 tag: bindTag.trim(),
               });
-              toast('Binding saved');
+              toast('Tag linked');
             })
           }
         >
           <div className="field">
-            <label className="field-label" htmlFor="b-tc">
+            <label className="field-label" htmlFor="bd-case">
               Test case
             </label>
             <select
-              id="b-tc"
+              id="bd-case"
               className="select"
               value={bindCaseId}
               onChange={(e) => setBindCaseId(e.target.value)}
               required
             >
-              {testCases.map((tc) => (
+              {linkableCases.map((tc) => (
                 <option key={String(tc['id'])} value={String(tc['id'])}>
-                  {String(tc['name'])} ({String(tc['case_key'])})
+                  {String(tc['name'])}
                 </option>
               ))}
             </select>
           </div>
           <div className="form-grid">
             <div className="field">
-              <label className="field-label" htmlFor="b-fw">
+              <label className="field-label" htmlFor="bd-tag">
+                Tag
+              </label>
+              <input
+                id="bd-tag"
+                className="input mono"
+                value={bindTag}
+                onChange={(e) => setBindTag(e.target.value)}
+                placeholder="@invoice_pdf"
+                required
+                autoFocus
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor="bd-fw">
                 Framework
               </label>
               <input
-                id="b-fw"
-                className="input mono"
+                id="bd-fw"
+                className="input"
                 value={bindFw}
                 onChange={(e) => setBindFw(e.target.value)}
+                placeholder="cucumber-jvm"
                 required
               />
             </div>
-            <div className="field">
-              <label className="field-label" htmlFor="b-repo">
-                Repository
-              </label>
-              <input
-                id="b-repo"
-                className="input mono"
-                value={bindRepo}
-                onChange={(e) => setBindRepo(e.target.value)}
-                required
-              />
-            </div>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="b-sk">
-              Scenario key
-            </label>
-            <input
-              id="b-sk"
-              className="input mono"
-              value={bindScenarioKey}
-              onChange={(e) => setBindScenarioKey(e.target.value)}
-              placeholder="invoice.monthly.pdf"
-              required
-            />
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="b-tag">
-              Tag
-            </label>
-            <input
-              id="b-tag"
-              className="input mono"
-              value={bindTag}
-              onChange={(e) => setBindTag(e.target.value)}
-              placeholder="@qe_case_invoice_01"
-              required
-            />
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={modal === 'dataSet'}
-        title="Add test data set"
-        onClose={() => setModal(null)}
-        footer={
-          <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setModal(null)}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="cat-ds-form"
-              className="btn btn-primary"
-              disabled={submitting}
-            >
-              Create data set
-            </button>
-          </>
-        }
-      >
-        <form
-          id="cat-ds-form"
-          className="form-stack"
-          onSubmit={(e) =>
-            void submitForm(e, async () => {
-              await api.createResource('test_data_sets', {
-                project_id: selectedProjectId,
-                data_key: dsKey.trim(),
-                name: dsName.trim(),
-              });
-              toast('Data set created');
-            })
-          }
-        >
-          <div className="field">
-            <label className="field-label" htmlFor="ds-key">
-              Data key
-            </label>
-            <input
-              id="ds-key"
-              className="input mono"
-              value={dsKey}
-              onChange={(e) => setDsKey(e.target.value)}
-              required
-              autoFocus
-            />
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="ds-name">
-              Name
-            </label>
-            <input
-              id="ds-name"
-              className="input"
-              value={dsName}
-              onChange={(e) => setDsName(e.target.value)}
-              required
-            />
-          </div>
-        </form>
-      </Modal>
-
-      <Modal
-        open={modal === 'dataVersion'}
-        title="Add test data version"
-        onClose={() => setModal(null)}
-        footer={
-          <>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              onClick={() => setModal(null)}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="cat-dv-form"
-              className="btn btn-primary"
-              disabled={submitting}
-            >
-              Create version
-            </button>
-          </>
-        }
-      >
-        <form
-          id="cat-dv-form"
-          className="form-stack"
-          onSubmit={(e) =>
-            void submitForm(e, async () => {
-              await api.createResource('test_data_versions', {
-                data_set_id: dvSetId,
-                version: Number(dvVersion),
-                payload_sha256: dvSha.trim().toLowerCase(),
-                schema_version: dvSchema.trim(),
-              });
-              toast('Data version created');
-            })
-          }
-        >
-          <div className="field">
-            <label className="field-label" htmlFor="dv-set">
-              Data set
-            </label>
-            <select
-              id="dv-set"
-              className="select"
-              value={dvSetId}
-              onChange={(e) => setDvSetId(e.target.value)}
-              required
-            >
-              {dataSets.map((s) => (
-                <option key={String(s['id'])} value={String(s['id'])}>
-                  {String(s['name'])} ({String(s['data_key'])})
-                </option>
-              ))}
-            </select>
           </div>
           <div className="form-grid">
             <div className="field">
-              <label className="field-label" htmlFor="dv-ver">
-                Version
+              <label className="field-label" htmlFor="bd-scenario">
+                Scenario name
               </label>
               <input
-                id="dv-ver"
-                className="input num"
-                type="number"
-                min={1}
-                value={dvVersion}
-                onChange={(e) => setDvVersion(e.target.value)}
+                id="bd-scenario"
+                className="input"
+                value={bindScenarioKey}
+                onChange={(e) => setBindScenarioKey(e.target.value)}
+                placeholder="invoice.monthly.pdf"
                 required
               />
             </div>
             <div className="field">
-              <label className="field-label" htmlFor="dv-schema">
-                Schema version
+              <label className="field-label" htmlFor="bd-repo">
+                Repository
               </label>
               <input
-                id="dv-schema"
-                className="input mono"
-                value={dvSchema}
-                onChange={(e) => setDvSchema(e.target.value)}
+                id="bd-repo"
+                className="input"
+                value={bindRepo}
+                onChange={(e) => setBindRepo(e.target.value)}
+                placeholder="qe-suite"
                 required
               />
             </div>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor="dv-sha">
-              Payload SHA-256 (64 lowercase hex chars)
-            </label>
-            <input
-              id="dv-sha"
-              className="input mono"
-              value={dvSha}
-              onChange={(e) => setDvSha(e.target.value)}
-              pattern="[0-9a-fA-F]{64}"
-              placeholder="0000...ffff"
-              required
-            />
           </div>
         </form>
       </Modal>

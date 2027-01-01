@@ -3,7 +3,6 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { api } from '../api/client';
 import type { BaselineSummary, BaselineVersion } from '../api/types';
-import { CopyableId } from '../components/CopyableId';
 import { EmptyState } from '../components/EmptyState';
 import { ErrorBanner } from '../components/ErrorBanner';
 import { FileDropzone } from '../components/FileDropzone';
@@ -45,7 +44,9 @@ export function BaselineDetailPage() {
       setPreviewVersionId((cur) => cur || v.items[0]?.id || '');
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : 'Failed to load baseline detail',
+        err instanceof Error
+          ? err.message
+          : 'Could not load approved PDF details',
       );
     } finally {
       setLoading(false);
@@ -70,7 +71,7 @@ export function BaselineDetailPage() {
       const result = await api.uploadBaselinePdf(baselineId, pdfFile, ver);
       toast(
         result.reusedArtifact
-          ? `Version v${result.version.version} created (reused existing artifact)`
+          ? `Version v${result.version.version} saved (matched an existing file)`
           : `Version v${result.version.version} uploaded`,
       );
       setPdfFile(null);
@@ -106,7 +107,7 @@ export function BaselineDetailPage() {
   async function handleArchive() {
     try {
       await api.archiveBaseline(baselineId);
-      toast('Baseline archived');
+      toast('Approved PDF archived');
       setArchiveOpen(false);
       await load();
     } catch (err) {
@@ -118,7 +119,7 @@ export function BaselineDetailPage() {
     return (
       <div className="sheet">
         <div className="empty-state">
-          <p className="empty-desc">Loading baseline…</p>
+          <p className="empty-desc">Loading approved PDF…</p>
         </div>
       </div>
     );
@@ -127,7 +128,7 @@ export function BaselineDetailPage() {
   if (error || !baseline) {
     return (
       <ErrorBanner
-        message={error ?? 'Baseline not found'}
+        message={error ?? 'Approved PDF not found'}
         onRetry={() => void load()}
       />
     );
@@ -138,7 +139,7 @@ export function BaselineDetailPage() {
   return (
     <>
       <nav className="breadcrumbs" aria-label="Breadcrumb">
-        <Link to="/baselines">Baselines</Link>
+        <Link to="/baselines">Approved PDFs</Link>
         <span aria-hidden="true">/</span>
         <span className="breadcrumb-current">{baseline.name}</span>
       </nav>
@@ -149,15 +150,16 @@ export function BaselineDetailPage() {
             <h1>{baseline.name}</h1>
             <StatusPill
               status={baseline.archivedAt ? 'archived' : 'ready'}
-              label={baseline.archivedAt ? 'archived' : 'active'}
+              label={baseline.archivedAt ? 'Archived' : 'Active'}
             />
           </div>
           <p className="page-subtitle">
-            <CopyableId value={baseline.id} length={12} />{' '}
             {baseline.documentType ? (
-              <span className="tag-chip">{baseline.documentType}</span>
-            ) : null}{' '}
-            · {baseline.versionCount} immutable revision
+              <>
+                <span className="tag-chip">{baseline.documentType}</span> ·{' '}
+              </>
+            ) : null}
+            {baseline.versionCount} approved version
             {baseline.versionCount === 1 ? '' : 's'}
           </p>
         </div>
@@ -168,7 +170,7 @@ export function BaselineDetailPage() {
             onClick={() => setLinkOpen(true)}
           >
             <Link2 size={14} strokeWidth={1.75} />
-            Link artifact
+            Link existing artifact
           </button>
           {!baseline.archivedAt ? (
             <button
@@ -187,24 +189,25 @@ export function BaselineDetailPage() {
         <section className="sheet">
           <div className="sheet-header">
             <div>
-              <h2 className="sheet-title">Upload golden PDF</h2>
+              <h2 className="sheet-title">Upload a new PDF version</h2>
               <p className="sheet-desc">
-                Creates an immutable, content-addressed revision.
+                Saved versions cannot be overwritten, keeping past comparisons
+                accurate.
               </p>
             </div>
           </div>
           <form className="sheet-body form-stack" onSubmit={handleUpload}>
             <FileDropzone
               accept="application/pdf,.pdf"
-              label="Choose approved golden PDF"
-              hint="Raw application/pdf up to configured MAX_DOCUMENT_SIZE_MB"
+              label="Choose approved PDF"
+              hint="PDF file"
               file={pdfFile}
               onSelect={setPdfFile}
             />
             <div className="filter-bar" style={{ alignItems: 'flex-end' }}>
               <div className="field" style={{ inlineSize: 160 }}>
                 <label className="field-label" htmlFor="bl-ver-num">
-                  Version (optional)
+                  Version number
                 </label>
                 <input
                   id="bl-ver-num"
@@ -222,7 +225,7 @@ export function BaselineDetailPage() {
                 disabled={uploading || !pdfFile}
               >
                 <Upload size={14} />
-                {uploading ? 'Uploading…' : 'Upload revision'}
+                {uploading ? 'Uploading…' : 'Upload version'}
               </button>
             </div>
           </form>
@@ -230,25 +233,23 @@ export function BaselineDetailPage() {
 
         <section className="sheet">
           <div className="sheet-header">
-            <h2 className="sheet-title">Revision history</h2>
+            <h2 className="sheet-title">Version history</h2>
           </div>
           {versions.length === 0 ? (
             <EmptyState
-              title="No revisions yet"
-              description="Upload a golden PDF or link an existing artifact to create v1."
+              title="No versions yet"
+              description="Upload a PDF above or link an existing artifact to add version 1."
             />
           ) : (
             <div className="table-scroll">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">Revision</th>
-                    <th scope="col">Version ID</th>
-                    <th scope="col">SHA-256</th>
+                    <th scope="col">Version</th>
                     <th scope="col" className="col-num">
                       Size
                     </th>
-                    <th scope="col">Approved</th>
+                    <th scope="col">Approved on</th>
                     <th scope="col" className="col-num">
                       Actions
                     </th>
@@ -259,12 +260,6 @@ export function BaselineDetailPage() {
                     <tr key={v.id}>
                       <td>
                         <span className="tag-chip">v{v.version}</span>
-                      </td>
-                      <td>
-                        <CopyableId value={v.id} title={`Version ID ${v.id}`} />
-                      </td>
-                      <td>
-                        <CopyableId value={v.artifact.sha256} length={12} />
                       </td>
                       <td className="col-num" style={{ whiteSpace: 'nowrap' }}>
                         {formatBytes(v.artifact.sizeBytes)}
@@ -292,7 +287,7 @@ export function BaselineDetailPage() {
                           <a
                             href={api.baselineDownloadUrl(baseline.id, v.id)}
                             className="btn btn-ghost btn-sm"
-                            download={`baseline-v${v.version}.pdf`}
+                            download={`approved-v${v.version}.pdf`}
                             aria-label={`Download version ${v.version}`}
                           >
                             <Download size={13} />
@@ -311,14 +306,7 @@ export function BaselineDetailPage() {
       {previewVersion ? (
         <section className="sheet">
           <div className="sheet-header">
-            <div>
-              <h2 className="sheet-title">
-                Preview · v{previewVersion.version}
-              </h2>
-              <p className="sheet-desc mono">
-                {previewVersion.artifact.sha256}
-              </p>
-            </div>
+            <h2 className="sheet-title">Preview · v{previewVersion.version}</h2>
             <a
               href={api.baselineDownloadUrl(baseline.id, previewVersion.id)}
               className="btn btn-secondary btn-sm"
@@ -331,7 +319,7 @@ export function BaselineDetailPage() {
           </div>
           <div className="sheet-body">
             <iframe
-              title={`Baseline version ${previewVersion.version} PDF preview`}
+              title={`Approved PDF version ${previewVersion.version} preview`}
               className="pdf-frame"
               src={api.baselineDownloadUrl(baseline.id, previewVersion.id)}
             />
@@ -357,7 +345,7 @@ export function BaselineDetailPage() {
               form="link-art-form"
               className="btn btn-primary"
             >
-              Link revision
+              Link version
             </button>
           </>
         }
@@ -369,20 +357,21 @@ export function BaselineDetailPage() {
         >
           <div className="field">
             <label className="field-label" htmlFor="la-id">
-              Artifact UUID
+              Artifact ID
             </label>
             <input
               id="la-id"
               className="input mono"
               value={artifactId}
               onChange={(e) => setArtifactId(e.target.value)}
+              placeholder="Paste existing artifact ID"
               required
               autoFocus
             />
           </div>
           <div className="field">
             <label className="field-label" htmlFor="la-ver">
-              Version (optional)
+              Version number (optional)
             </label>
             <input
               id="la-ver"
@@ -399,7 +388,7 @@ export function BaselineDetailPage() {
 
       <Modal
         open={archiveOpen}
-        title="Archive baseline?"
+        title="Archive approved PDF?"
         onClose={() => setArchiveOpen(false)}
         footer={
           <>
@@ -416,7 +405,7 @@ export function BaselineDetailPage() {
               className="btn btn-danger"
               onClick={() => void handleArchive()}
             >
-              Archive baseline
+              Archive
             </button>
           </>
         }
@@ -425,8 +414,7 @@ export function BaselineDetailPage() {
           style={{ fontSize: 'var(--text-sm)', color: 'var(--ink-secondary)' }}
         >
           Archiving hides <strong>{baseline.name}</strong> from default lists
-          while keeping all immutable revisions and historical comparison runs
-          intact.
+          while keeping all saved versions and past comparison results intact.
         </p>
       </Modal>
     </>
