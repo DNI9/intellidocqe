@@ -5,6 +5,7 @@ import { api } from '../api/client';
 import type {
   AttemptStatus,
   ComparisonRunResponse,
+  ProjectSummary,
   RunStatus,
   RunVerdict,
   ScenarioHistoryItem,
@@ -23,6 +24,10 @@ export function RunsPage() {
   const nodeId = searchParams.get('nodeId') ?? '';
 
   const [tab, setTab] = useState<'runs' | 'checks'>('runs');
+
+  // Live project summary bar
+  const [summary, setSummary] = useState<ProjectSummary | null>(null);
+  const [liveMode, setLiveMode] = useState<'live' | 'polling'>('live');
 
   // Unified Test Runs (attempt history)
   const [environment, setEnvironment] = useState('');
@@ -43,14 +48,16 @@ export function RunsPage() {
   const [checksError, setChecksError] = useState<string | null>(null);
 
   const loadRuns = useCallback(
-    async (cursor?: string) => {
+    async (cursor?: string, mode: 'replace' | 'merge' = 'replace') => {
       if (!selectedProjectId) {
         setRuns([]);
         setRunsCursor(null);
         return;
       }
-      setRunsLoading(true);
-      setRunsError(null);
+      if (mode === 'replace') {
+        setRunsLoading(true);
+        setRunsError(null);
+      }
       try {
         const fromIso = fromDate ? `${fromDate}T00:00:00.000Z` : undefined;
         const toIso = toDate ? `${toDate}T23:59:59.999Z` : undefined;
@@ -64,14 +71,32 @@ export function RunsPage() {
           limit: 25,
           ...(cursor ? { cursor } : {}),
         });
-        setRuns((prev) => (cursor ? [...prev, ...page.items] : page.items));
-        setRunsCursor(page.nextCursor);
+        if (cursor) {
+          setRuns((prev) => [...prev, ...page.items]);
+          setRunsCursor(page.nextCursor);
+        } else if (mode === 'merge') {
+          setRuns((prev) => {
+            if (prev.length === 0) return page.items;
+            const freshById = new Map(page.items.map((r) => [r.attemptId, r]));
+            const prevIds = new Set(prev.map((r) => r.attemptId));
+            const newHead = page.items.filter((r) => !prevIds.has(r.attemptId));
+            const updatedTail = prev.map(
+              (r) => freshById.get(r.attemptId) ?? r,
+            );
+            return [...newHead, ...updatedTail];
+          });
+        } else {
+          setRuns(page.items);
+          setRunsCursor(page.nextCursor);
+        }
       } catch (err) {
-        setRunsError(
-          err instanceof Error ? err.message : 'Could not load test runs',
-        );
+        if (mode === 'replace') {
+          setRunsError(
+            err instanceof Error ? err.message : 'Could not load test runs',
+          );
+        }
       } finally {
-        setRunsLoading(false);
+        if (mode === 'replace') setRunsLoading(false);
       }
     },
     [
@@ -86,23 +111,41 @@ export function RunsPage() {
   );
 
   const loadChecks = useCallback(
-    async (cursor?: string) => {
-      setChecksLoading(true);
-      setChecksError(null);
+    async (cursor?: string, mode: 'replace' | 'merge' = 'replace') => {
+      if (mode === 'replace') {
+        setChecksLoading(true);
+        setChecksError(null);
+      }
       try {
         const page = await api.listComparisonRuns({
           ...(checkStatus ? { status: checkStatus } : {}),
           limit: 25,
           ...(cursor ? { cursor } : {}),
         });
-        setChecks((prev) => (cursor ? [...prev, ...page.items] : page.items));
-        setChecksCursor(page.nextCursor);
+        if (cursor) {
+          setChecks((prev) => [...prev, ...page.items]);
+          setChecksCursor(page.nextCursor);
+        } else if (mode === 'merge') {
+          setChecks((prev) => {
+            if (prev.length === 0) return page.items;
+            const freshById = new Map(page.items.map((r) => [r.id, r]));
+            const prevIds = new Set(prev.map((r) => r.id));
+            const newHead = page.items.filter((r) => !prevIds.has(r.id));
+            const updatedTail = prev.map((r) => freshById.get(r.id) ?? r);
+            return [...newHead, ...updatedTail];
+          });
+        } else {
+          setChecks(page.items);
+          setChecksCursor(page.nextCursor);
+        }
       } catch (err) {
-        setChecksError(
-          err instanceof Error ? err.message : 'Could not load PDF checks',
-        );
+        if (mode === 'replace') {
+          setChecksError(
+            err instanceof Error ? err.message : 'Could not load PDF checks',
+          );
+        }
       } finally {
-        setChecksLoading(false);
+        if (mode === 'replace') setChecksLoading(false);
       }
     },
     [checkStatus],
@@ -116,38 +159,68 @@ export function RunsPage() {
     if (tab === 'checks') void loadChecks();
   }, [tab, loadChecks]);
 
-  const hasActiveRun = runs.some((item) =>
-    item.comparisons.some(
-      (c) =>
-        c.comparisonStatus === 'queued' ||
-        c.comparisonStatus === 'waiting' ||
-        c.comparisonStatus === 'running',
-    ),
-  );
-  const hasActiveCheck = checks.some(
-    (r) =>
-      r.status === 'queued' || r.status === 'waiting' || r.status === 'running',
-  );
-
   useEffect(() => {
-    if (tab === 'runs' && hasActiveRun && runs.length <= 25) {
-      const id = setInterval(() => void loadRuns(), 4000);
-      return () => clearInterval(id);
+    if (!selectedProjectId) {
+      setSummary(null);
+      return undefined;
     }
-    if (tab === 'checks' && hasActiveCheck && checks.length <= 25) {
-      const id = setInterval(() => void loadChecks(), 4000);
-      return () => clearInterval(id);
-    }
-    return undefined;
-  }, [
-    tab,
-    hasActiveRun,
-    hasActiveCheck,
-    runs.length,
-    checks.length,
-    loadRuns,
-    loadChecks,
-  ]);
+    let cancelled = false;
+    setSummary((prev) =>
+      prev && prev.projectId === selectedProjectId ? prev : null,
+    );
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+    const refreshLive = () => {
+      void api
+        .getProjectSummary(selectedProjectId)
+        .then((s) => {
+          if (!cancelled) setSummary(s);
+        })
+        .catch(() => undefined);
+      if (tab === 'runs') void loadRuns(undefined, 'merge');
+      if (tab === 'checks') void loadChecks(undefined, 'merge');
+    };
+    void api
+      .getProjectSummary(selectedProjectId)
+      .then((s) => {
+        if (!cancelled) setSummary(s);
+      })
+      .catch(() => undefined);
+    const startPolling = () => {
+      if (pollTimer) return;
+      pollTimer = setInterval(refreshLive, 3000);
+    };
+
+    const unsubscribe = api.subscribeProjectStream(selectedProjectId, {
+      onOpen: () => {
+        setLiveMode('live');
+        stopPolling();
+      },
+      onSnapshot: (data) => {
+        if (cancelled) return;
+        setLiveMode('live');
+        stopPolling();
+        setSummary(data.summary);
+        if (tab === 'runs') void loadRuns(undefined, 'merge');
+        if (tab === 'checks') void loadChecks(undefined, 'merge');
+      },
+      onError: () => {
+        setLiveMode('polling');
+        startPolling();
+      },
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      stopPolling();
+    };
+  }, [selectedProjectId, tab, loadRuns, loadChecks]);
 
   function clearFilters() {
     setEnvironment('');
@@ -164,6 +237,8 @@ export function RunsPage() {
   const hasFilters = Boolean(
     environment || autoStatus || verdict || fromDate || toDate || nodeId,
   );
+  const cmp = summary?.comparison;
+  const activeCount = cmp ? cmp.queued + cmp.running + cmp.waiting : 0;
 
   return (
     <>
@@ -171,10 +246,19 @@ export function RunsPage() {
         <div>
           <h1>Test Runs</h1>
           <p className="page-subtitle">
-            Automated test results and PDF checks update here as your tests run.
+            Automated test results and PDF checks update live as your tests run.
           </p>
         </div>
         <div className="page-actions">
+          {selectedProjectId ? (
+            <span className="live-indicator" title="Live updates enabled">
+              <span
+                className={`live-dot ${liveMode === 'live' ? (activeCount > 0 ? 'live-dot-active' : '') : 'live-dot-muted'}`}
+                aria-hidden="true"
+              />
+              {liveMode === 'live' ? 'Live' : 'Auto-refresh'}
+            </span>
+          ) : null}
           <button
             type="button"
             className="btn btn-secondary"
@@ -186,6 +270,56 @@ export function RunsPage() {
           </button>
         </div>
       </div>
+
+      {selectedProjectId && cmp ? (
+        <div className="live-bar" aria-label="Live comparison counts">
+          <div className="live-bar-counts">
+            <span className="live-bar-item">
+              <span
+                className="status-dot"
+                style={{ color: 'var(--info-fg)' }}
+                aria-hidden="true"
+              />
+              <strong>{cmp.queued + cmp.running}</strong> Running
+            </span>
+            <span className="live-bar-item">
+              <span
+                className="status-dot"
+                style={{ color: 'var(--warn-fg)' }}
+                aria-hidden="true"
+              />
+              <strong>{cmp.waiting}</strong> Waiting for PDF
+            </span>
+            <span className="live-bar-item">
+              <strong>{cmp.completed}</strong> Done
+            </span>
+            <span className="live-bar-item">
+              <span
+                className="status-dot"
+                style={{ color: 'var(--pass-fg)' }}
+                aria-hidden="true"
+              />
+              <strong>{cmp.match}</strong> Matched
+            </span>
+            <span className="live-bar-item">
+              <span
+                className="status-dot"
+                style={{ color: 'var(--warn-fg)' }}
+                aria-hidden="true"
+              />
+              <strong>{cmp.mismatch}</strong> Differences found
+            </span>
+            <span className="live-bar-item">
+              <span
+                className="status-dot"
+                style={{ color: 'var(--fail-fg)' }}
+                aria-hidden="true"
+              />
+              <strong>{cmp.failed + cmp.timedOut}</strong> Issues
+            </span>
+          </div>
+        </div>
+      ) : null}
 
       <Tabs
         label="Test runs view"

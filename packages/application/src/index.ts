@@ -80,7 +80,18 @@ export interface ComparisonRunRepository {
 /** Document IDs are opaque references, never filesystem paths. */
 export const documentIdPattern = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 export type DocumentState = 'PENDING' | 'READY';
+export interface DocumentSubmitRequest {
+  documentId: string;
+  documentType: string;
+  correlationId?: string | null | undefined;
+  payload?: JsonObject | null | undefined;
+}
+export interface DocumentSubmitResult {
+  status: 'submitted' | 'ready';
+  correlationId?: string | null | undefined;
+}
 export interface DocumentSource {
+  submit?(request: DocumentSubmitRequest): Promise<DocumentSubmitResult>;
   checkAvailability(id: string): Promise<DocumentState>;
   retrieve(id: string): Promise<Uint8Array | null>;
 }
@@ -97,6 +108,13 @@ export function createDocumentAcquisitionService(source: DocumentSource) {
     if (!documentIdPattern.test(id)) throw new DocumentError('INVALID_ID');
   }
   return {
+    async submit(
+      request: DocumentSubmitRequest,
+    ): Promise<DocumentSubmitResult> {
+      validate(request.documentId);
+      if (source.submit) return source.submit(request);
+      return { status: 'submitted', correlationId: request.correlationId };
+    },
     async status(id: string): Promise<DocumentState> {
       validate(id);
       return source.checkAvailability(id);
@@ -120,6 +138,16 @@ export {
   type SubmitRun,
   type RunService,
 } from './run-service.js';
+
+export {
+  createTriggerService,
+  TriggerError,
+  type TriggerInput,
+  type TriggerResult,
+  type TriggerService,
+  type TriggerStepInput,
+  type TriggerStore,
+} from './trigger-service.js';
 
 export type {
   ArtifactKind,
@@ -155,10 +183,12 @@ export type {
   AutomationCounts,
   ComparisonCounts,
   ComparisonDetail,
+  DocumentRequestAttemptItem,
   EventLogItem,
   EvidenceMetadata,
   LinkedComparisonSummary,
   NodeSummary,
+  ProjectEventLogItem,
   ProjectSummary,
   ReportingStore,
   ScenarioHistoryItem,

@@ -100,4 +100,29 @@ describe('web formatting helpers', () => {
     expect(parsed[0]?.actualExcerpt).toBe('Total Due: $199.00');
     expect(parseReportDiffs('not-json')).toEqual([]);
   });
+
+  it('humanizes execution events and document operations into plain language', async () => {
+    const { humanizeEvent, humanizeOperation } =
+      await import('../src/lib/format.js');
+    expect(humanizeEvent('workflow.triggered')).toBe('Test run triggered');
+    expect(humanizeEvent('document.submitted')).toBe(
+      'Document generation requested',
+    );
+    expect(humanizeEvent('document.waiting')).toBe('Waiting for generated PDF');
+    expect(
+      humanizeEvent('document.waiting', { reason: 'source_unavailable' }),
+    ).toBe('Waiting for document service to respond');
+    expect(humanizeEvent('comparison.completed', { verdict: 'match' })).toBe(
+      'Comparison finished — Matched',
+    );
+    expect(humanizeEvent('comparison.completed', { verdict: 'mismatch' })).toBe(
+      'Comparison finished — Differences found',
+    );
+    expect(
+      humanizeEvent('comparison.failed', { failureCode: 'INVALID_PDF' }),
+    ).toBe('Comparison failed (invalid pdf)');
+    expect(humanizeOperation('submit')).toBe('Request PDF');
+    expect(humanizeOperation('poll')).toBe('Check status');
+    expect(humanizeOperation('retrieve')).toBe('Download PDF');
+  });
 });

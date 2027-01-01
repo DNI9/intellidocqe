@@ -45,6 +45,7 @@ function makeReports(overrides: Partial<ReportingStore> = {}): ReportingStore {
     listHistory: vi.fn(async () => ({ items: [], nextCursor: null })),
     getAttemptDetail: vi.fn(async () => null),
     listAttemptEvents: vi.fn(async () => null),
+    listProjectEvents: vi.fn(async () => null),
     getComparisonDetail: vi.fn(async () => null),
     ...overrides,
   };
@@ -382,4 +383,15 @@ it('serves evidence downloads with hardened headers', async () => {
   expect(res.headers.get('cache-control')).toBe('no-store');
   expect(res.headers.get('x-content-type-options')).toBe('nosniff');
   expect(Buffer.from(await res.arrayBuffer()).equals(reportBytes)).toBe(true);
+});
+
+it('returns 404 before opening SSE streams when project or attempt is missing', async () => {
+  const base = await start(makeReports());
+  const missingProject = await fetch(`${base}/projects/${projectId}/stream`);
+  expect(missingProject.status).toBe(404);
+  expect(await missingProject.json()).toEqual({ code: 'NOT_FOUND' });
+
+  const missingAttempt = await fetch(`${base}/attempts/${attemptId}/stream`);
+  expect(missingAttempt.status).toBe(404);
+  expect(await missingAttempt.json()).toEqual({ code: 'NOT_FOUND' });
 });

@@ -4,6 +4,7 @@ import type {
   DocumentAcquisitionService,
   ReportingStore,
   RunService,
+  TriggerService,
 } from '@intellidocqe/application';
 import { DocumentError } from '@intellidocqe/application';
 import { isLoopbackHost, type ApiConfig } from '@intellidocqe/config';
@@ -17,6 +18,7 @@ import { createMvpRouter } from './mvp-routes.js';
 import { createReportingRouter } from './reporting-routes.js';
 import { createBaselineRouter } from './baseline-routes.js';
 import { createDocsRouter } from './docs-routes.js';
+import { createTriggerRouter } from './trigger-routes.js';
 import type { MvpStore } from '@intellidocqe/persistence';
 
 export const errorHandler: ErrorRequestHandler = (
@@ -60,6 +62,7 @@ export interface AppDependencies {
   reports?: ReportingStore | undefined;
   readiness?: ReadinessChecks | undefined;
   baselines?: BaselineStore | undefined;
+  triggers?: TriggerService | undefined;
 }
 
 export function createApp(
@@ -67,7 +70,16 @@ export function createApp(
   logger: Logger,
   deps: AppDependencies = {},
 ) {
-  const { documents, runs, mvp, storage, reports, readiness, baselines } = deps;
+  const {
+    documents,
+    runs,
+    mvp,
+    storage,
+    reports,
+    readiness,
+    baselines,
+    triggers,
+  } = deps;
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', false);
@@ -216,6 +228,13 @@ export function createApp(
   }
   if (runs && config.NODE_ENV !== 'production' && isLoopbackHost(config.HOST)) {
     app.use('/api/v1/comparison-runs', createRunRouter(runs));
+  }
+  if (
+    triggers &&
+    config.NODE_ENV !== 'production' &&
+    isLoopbackHost(config.HOST)
+  ) {
+    app.use('/api/v1/triggers', createTriggerRouter(triggers));
   }
   if (mvp && config.NODE_ENV !== 'production' && isLoopbackHost(config.HOST)) {
     app.use(

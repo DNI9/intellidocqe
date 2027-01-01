@@ -17,6 +17,7 @@ import {
   idempotencyKeySchema,
   listBaselinesQuerySchema,
   mvpResourceSchemas,
+  projectEventsQuerySchema,
   projectSummaryQuerySchema,
   reportHistoryQuerySchema,
   resolveTagQuerySchema,
@@ -25,6 +26,7 @@ import {
   stepStatusSchema,
   submitComparisonRunSchema,
   transitionDocumentRequestSchema,
+  triggerWorkflowSchema,
   uploadBaselineVersionQuerySchema,
   uuidSchema,
   type MvpResourceName,
@@ -1362,6 +1364,106 @@ export function buildOpenApiDocument(): OpenApiDocument {
           '400': codeErrorResponse('Invalid attempt ID.'),
           '404': codeErrorResponse('Attempt not found.'),
           '500': codeErrorResponse('Internal error.'),
+        },
+      },
+    },
+    '/api/v1/triggers': {
+      post: {
+        tags: ['Comparison Runs'],
+        operationId: 'triggerWorkflow',
+        summary:
+          'Single-call workflow trigger: resolves test case + baseline, creates run records, stores optional generation payload, and queues worker job',
+        parameters: [
+          {
+            name: 'Idempotency-Key',
+            in: 'header',
+            required: false,
+            description: 'Optional idempotency key (8-128 chars).',
+            schema: toSchema(idempotencyKeySchema),
+          },
+        ],
+        requestBody: {
+          required: true,
+          content: jsonContent(toSchema(triggerWorkflowSchema)),
+        },
+        responses: {
+          '201': {
+            description: 'Workflow triggered and comparison job queued.',
+            content: jsonContent({
+              type: 'object',
+              additionalProperties: true,
+            }),
+          },
+          '200': {
+            description: 'Idempotent replay of an earlier trigger request.',
+            content: jsonContent({
+              type: 'object',
+              additionalProperties: true,
+            }),
+          },
+          '400': codeErrorResponse(
+            'Invalid trigger request or Idempotency-Key.',
+          ),
+          '404': codeErrorResponse('Test case or approved baseline not found.'),
+          '409': codeErrorResponse(
+            'Baseline ambiguous or idempotency conflict.',
+          ),
+          '500': codeErrorResponse('Internal error.'),
+        },
+      },
+    },
+    '/api/v1/reports/projects/{projectId}/events': {
+      get: {
+        tags: ['Reporting'],
+        operationId: 'listProjectReportEvents',
+        summary: 'List recent execution events across a project',
+        parameters: [
+          uuidPathParam('projectId', 'Project ID.'),
+          ...queryParamsFromSchema(projectEventsQuerySchema),
+        ],
+        responses: {
+          '200': {
+            description: 'Paginated project execution events.',
+            content: jsonContent({
+              type: 'object',
+              additionalProperties: true,
+            }),
+          },
+          '400': codeErrorResponse('Invalid project ID, query, or cursor.'),
+          '404': codeErrorResponse('Project not found.'),
+          '500': codeErrorResponse('Internal error.'),
+        },
+      },
+    },
+    '/api/v1/reports/projects/{projectId}/stream': {
+      get: {
+        tags: ['Reporting'],
+        operationId: 'streamProjectUpdates',
+        summary:
+          'SSE live stream for project summary counts and recent activity',
+        parameters: [uuidPathParam('projectId', 'Project ID.')],
+        responses: {
+          '200': {
+            description: 'text/event-stream emitting snapshot events.',
+            content: { 'text/event-stream': { schema: { type: 'string' } } },
+          },
+          '400': codeErrorResponse('Invalid project ID.'),
+        },
+      },
+    },
+    '/api/v1/reports/attempts/{attemptId}/stream': {
+      get: {
+        tags: ['Reporting'],
+        operationId: 'streamAttemptUpdates',
+        summary:
+          'SSE live stream for attempt detail, comparison status, and logs',
+        parameters: [uuidPathParam('attemptId', 'Scenario attempt ID.')],
+        responses: {
+          '200': {
+            description: 'text/event-stream emitting update events.',
+            content: { 'text/event-stream': { schema: { type: 'string' } } },
+          },
+          '400': codeErrorResponse('Invalid attempt ID.'),
         },
       },
     },

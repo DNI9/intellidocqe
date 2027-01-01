@@ -6,12 +6,14 @@ import type {
   ComparisonCounts,
   ComparisonDetail,
   ComparisonFinding,
+  DocumentRequestAttemptItem,
   EventLogItem,
   EvidenceMetadata,
   FindingSeverity,
   JsonObject,
   LinkedComparisonSummary,
   NodeSummary,
+  ProjectEventLogItem,
   ProjectSummary,
   ReportingStore,
   RunStatus,
@@ -535,6 +537,28 @@ export function createReportingStore(db: Database): ReportingStore {
         ORDER BY e.created_at ASC, e.id ASC
       `);
 
+      const docAttemptsRes = await db.execute(sql`
+        SELECT
+          dra.id, dra.document_request_id, dra.attempt_number,
+          dra.operation, dra.status, dra.error_code, dra.occurred_at
+        FROM intellidocqe.document_request_attempts dra
+        JOIN intellidocqe.document_requests dr ON dr.id = dra.document_request_id
+        WHERE dr.attempt_id = ${attemptId}
+        ORDER BY dra.occurred_at ASC, dra.attempt_number ASC, dra.id ASC
+      `);
+
+      const documentAttempts: DocumentRequestAttemptItem[] =
+        docAttemptsRes.rows.map((row) => ({
+          id: String(row['id']),
+          documentRequestId: String(row['document_request_id']),
+          attemptNumber: Number(row['attempt_number']),
+          operation: String(row['operation']) as 'submit' | 'poll' | 'retrieve',
+          status: String(row['status']) as 'success' | 'pending' | 'error',
+          errorCode:
+            row['error_code'] === null ? null : String(row['error_code']),
+          occurredAt: new Date(String(row['occurred_at'])),
+        }));
+
       const detail: AttemptDetail = {
         attemptId: String(head['attempt_id']),
         attemptNumber: Number(head['attempt_number']),
@@ -651,6 +675,7 @@ export function createReportingStore(db: Database): ReportingStore {
         evidence: evRes.rows.map((row) =>
           mapEvidenceRow(row as Record<string, unknown>),
         ),
+        documentAttempts,
       };
       return detail;
     },
@@ -690,6 +715,69 @@ export function createReportingStore(db: Database): ReportingStore {
         eventType: String(row['event_type']),
         safeMetadata: (row['safe_metadata'] ?? {}) as JsonObject,
         occurredAt: new Date(String(row['occurred_at'])),
+      }));
+      const last = items.at(-1);
+      const nextCursor =
+        res.rows.length > limit && last
+          ? encodeCursor(last.occurredAt, last.id)
+          : null;
+      return { items, nextCursor };
+    },
+
+    async listProjectEvents(projectId, filter) {
+      const exists = await db.execute(
+        sql`SELECT 1 FROM intellidocqe.projects WHERE id = ${projectId} LIMIT 1`,
+      );
+      if (!exists.rows[0]) return null;
+
+      const limit = Math.min(Math.max(filter.limit, 1), 100);
+      const clauses: SQL[] = [sql`sr.project_id = ${projectId}`];
+      if (filter.eventType) {
+        clauses.push(sql`ee.event_type = ${filter.eventType}`);
+      }
+      if (filter.attemptId) {
+        clauses.push(sql`ee.attempt_id = ${filter.attemptId}`);
+      }
+      if (filter.cursor) {
+        const timeExpr = sql`date_trunc('milliseconds', ee.occurred_at)`;
+        clauses.push(
+          sql`(${timeExpr} < ${filter.cursor.time} OR (${timeExpr} = ${filter.cursor.time} AND ee.id < ${filter.cursor.id}))`,
+        );
+      }
+
+      const res = await db.execute(sql`
+        SELECT
+          ee.id,
+          ee.attempt_id,
+          ee.event_key,
+          ee.event_type,
+          ee.safe_metadata,
+          ee.occurred_at,
+          tc.name AS test_case_name,
+          a.attempt_number,
+          sr.example_key,
+          b.environment
+        FROM intellidocqe.execution_events ee
+        JOIN intellidocqe.scenario_attempts a ON a.id = ee.attempt_id
+        JOIN intellidocqe.scenario_runs sr ON sr.id = a.scenario_run_id
+        JOIN intellidocqe.execution_batches b ON b.id = sr.batch_id
+        JOIN intellidocqe.test_cases tc ON tc.id = sr.test_case_id
+        WHERE ${sql.join(clauses, sql` AND `)}
+        ORDER BY date_trunc('milliseconds', ee.occurred_at) DESC, ee.id DESC
+        LIMIT ${limit + 1}
+      `);
+      const pageRows = res.rows.slice(0, limit);
+      const items: ProjectEventLogItem[] = pageRows.map((row) => ({
+        id: String(row['id']),
+        attemptId: String(row['attempt_id']),
+        eventKey: String(row['event_key']),
+        eventType: String(row['event_type']),
+        safeMetadata: (row['safe_metadata'] ?? {}) as JsonObject,
+        occurredAt: new Date(String(row['occurred_at'])),
+        testCaseName: String(row['test_case_name']),
+        attemptNumber: Number(row['attempt_number']),
+        exampleKey: String(row['example_key']),
+        environment: String(row['environment']),
       }));
       const last = items.at(-1);
       const nextCursor =

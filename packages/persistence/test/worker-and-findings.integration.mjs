@@ -374,6 +374,9 @@ test('Phase 5+6 PostgreSQL worker leases, stale recovery, linked document sync, 
         sql`DELETE FROM intellidocqe.document_requests WHERE id = ${docReqId}`,
       );
       await database.execute(
+        sql`DELETE FROM intellidocqe.execution_events WHERE attempt_id = ${attemptId}`,
+      );
+      await database.execute(
         sql`DELETE FROM intellidocqe.scenario_attempts WHERE id = ${attemptId}`,
       );
       await database.execute(

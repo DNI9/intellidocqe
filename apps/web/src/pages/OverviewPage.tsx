@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router';
 import { api } from '../api/client';
 import type {
   NodeSummary,
+  ProjectEventLogItem,
   ProjectSummary,
   ScenarioHistoryItem,
 } from '../api/types';
@@ -16,6 +17,7 @@ import {
   formatDateTime,
   formatDuration,
   formatPercent,
+  humanizeEvent,
   slugifyKey,
 } from '../lib/format';
 
@@ -48,6 +50,8 @@ export function OverviewPage() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [summary, setSummary] = useState<ProjectSummary | null>(null);
   const [recent, setRecent] = useState<ScenarioHistoryItem[]>([]);
+  const [events, setEvents] = useState<ProjectEventLogItem[]>([]);
+  const [liveMode, setLiveMode] = useState<'live' | 'polling'>('live');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -56,40 +60,103 @@ export function OverviewPage() {
   const [projectKey, setProjectKey] = useState('');
   const [creating, setCreating] = useState(false);
 
-  const loadData = useCallback(async () => {
-    if (!selectedProjectId) {
-      setSummary(null);
-      setRecent([]);
-      return;
-    }
-    setLoading(true);
-    setError(null);
-    try {
-      const env = environment.trim() || undefined;
-      const [sumRes, histRes] = await Promise.all([
-        api.getProjectSummary(selectedProjectId, {
-          ...(env ? { environment: env } : {}),
-          includeArchived,
-        }),
-        api.listProjectHistory(selectedProjectId, {
-          ...(env ? { environment: env } : {}),
-          limit: 8,
-        }),
-      ]);
-      setSummary(sumRes);
-      setRecent(histRes.items);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Failed to load project summary',
-      );
-    } finally {
-      setLoading(false);
-    }
-  }, [selectedProjectId, environment, includeArchived]);
+  const hasFilters = Boolean(environment.trim() || includeArchived);
+
+  const loadData = useCallback(
+    async (silent = false) => {
+      if (!selectedProjectId) {
+        setSummary(null);
+        setRecent([]);
+        setEvents([]);
+        return;
+      }
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const env = environment.trim() || undefined;
+        const [sumRes, histRes, evRes] = await Promise.all([
+          api.getProjectSummary(selectedProjectId, {
+            ...(env ? { environment: env } : {}),
+            includeArchived,
+          }),
+          api.listProjectHistory(selectedProjectId, {
+            ...(env ? { environment: env } : {}),
+            limit: 8,
+          }),
+          api.listProjectEvents(selectedProjectId, { limit: 10 }),
+        ]);
+        setSummary(sumRes);
+        setRecent(histRes.items);
+        setEvents(evRes.items);
+      } catch (err) {
+        if (!silent) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : 'Failed to load project summary',
+          );
+        }
+      } finally {
+        if (!silent) setLoading(false);
+      }
+    },
+    [selectedProjectId, environment, includeArchived],
+  );
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!selectedProjectId) return undefined;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const stopPolling = () => {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    };
+    const startPolling = () => {
+      if (pollTimer) return;
+      pollTimer = setInterval(() => void loadData(true), 3000);
+    };
+
+    const unsubscribe = api.subscribeProjectStream(selectedProjectId, {
+      onOpen: () => {
+        setLiveMode('live');
+        stopPolling();
+      },
+      onSnapshot: (data) => {
+        setLiveMode('live');
+        stopPolling();
+        setEvents(data.events);
+        if (!hasFilters) {
+          setSummary(data.summary);
+          const env = environment.trim() || undefined;
+          void api
+            .listProjectHistory(selectedProjectId, {
+              ...(env ? { environment: env } : {}),
+              limit: 8,
+            })
+            .then((res) => setRecent(res.items))
+            .catch(() => undefined);
+        } else {
+          void loadData(true);
+        }
+      },
+      onError: () => {
+        setLiveMode('polling');
+        startPolling();
+      },
+    });
+
+    return () => {
+      unsubscribe();
+      stopPolling();
+    };
+  }, [selectedProjectId, hasFilters, environment, loadData]);
 
   async function handleCreateProject(e: React.FormEvent) {
     e.preventDefault();
@@ -262,6 +329,13 @@ export function OverviewPage() {
           </p>
         </div>
         <div className="page-actions">
+          <span className="live-indicator" title="Live updates enabled">
+            <span
+              className={`live-dot ${liveMode === 'live' ? (cmp && cmp.queued + cmp.running + cmp.waiting > 0 ? 'live-dot-active' : '') : 'live-dot-muted'}`}
+              aria-hidden="true"
+            />
+            {liveMode === 'live' ? 'Live' : 'Auto-refresh'}
+          </span>
           <button
             type="button"
             className="btn btn-secondary"
@@ -341,7 +415,7 @@ export function OverviewPage() {
           <span className="kpi-value">{cmp?.totalComparisons ?? '—'}</span>
           <span className="kpi-meta">
             {cmp
-              ? `${cmp.completed} done · ${cmp.queued + cmp.waiting + cmp.running} in progress · ${cmp.failed + cmp.timedOut} issues`
+              ? `${cmp.queued + cmp.running} running · ${cmp.waiting} waiting for PDF · ${cmp.completed} done · ${cmp.failed + cmp.timedOut} issues`
               : '—'}
           </span>
         </div>
@@ -555,6 +629,54 @@ export function OverviewPage() {
               </tbody>
             </table>
           </div>
+        )}
+      </section>
+
+      <section className="sheet">
+        <div className="sheet-header">
+          <div>
+            <h2 className="sheet-title">Live activity</h2>
+            <p className="sheet-desc">
+              Latest updates across document requests, PDF checks, and results.
+            </p>
+          </div>
+          <Link to="/runs" className="btn btn-ghost btn-sm">
+            View test runs
+          </Link>
+        </div>
+        {events.length === 0 ? (
+          <EmptyState
+            title="No recent activity"
+            description="Events appear here in real time as tests trigger PDF checks."
+          />
+        ) : (
+          <ul className="activity-list" aria-label="Live activity">
+            {events.map((ev) => (
+              <li key={ev.id} className="activity-row">
+                <div className="activity-main">
+                  <span className="activity-title">
+                    {humanizeEvent(ev.eventType, ev.safeMetadata)}
+                  </span>
+                  <span className="activity-meta num">
+                    {formatDateTime(ev.occurredAt)}
+                  </span>
+                </div>
+                <div className="activity-meta">
+                  <Link
+                    to={`/attempts/${ev.attemptId}`}
+                    className="row-link"
+                    style={{ fontSize: 'var(--text-xs)' }}
+                  >
+                    {ev.testCaseName}
+                  </Link>
+                  <span>·</span>
+                  <span>Run #{ev.attemptNumber}</span>
+                  <span>·</span>
+                  <span className="tag-chip">{ev.environment}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
         )}
       </section>
 

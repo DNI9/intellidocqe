@@ -14,3 +14,4 @@ export {
 export { createComparisonJobStore } from './job-store.js';
 export { createReportingStore } from './reporting-store.js';
 export { createBaselineStore } from './baseline-store.js';
+export { createTriggerStore } from './trigger-store.js';

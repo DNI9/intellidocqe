@@ -164,6 +164,17 @@ export interface AttemptDetail {
     }
   >;
   evidence: EvidenceMetadata[];
+  documentAttempts?: DocumentRequestAttemptItem[] | undefined;
+}
+
+export interface DocumentRequestAttemptItem {
+  id: string;
+  documentRequestId: string;
+  attemptNumber: number;
+  operation: 'submit' | 'poll' | 'retrieve';
+  status: 'success' | 'pending' | 'error';
+  errorCode: string | null;
+  occurredAt: Date;
 }
 
 export interface EventLogItem {
@@ -173,6 +184,13 @@ export interface EventLogItem {
   eventType: string;
   safeMetadata: JsonObject;
   occurredAt: Date;
+}
+
+export interface ProjectEventLogItem extends EventLogItem {
+  testCaseName: string;
+  attemptNumber: number;
+  exampleKey: string;
+  environment: string;
 }
 
 export interface ComparisonDetail {
@@ -234,6 +252,18 @@ export interface ReportingStore {
       cursor?: { time: Date; id: string } | undefined;
     },
   ): Promise<{ items: EventLogItem[]; nextCursor: string | null } | null>;
+  listProjectEvents(
+    projectId: string,
+    filter: {
+      eventType?: string | undefined;
+      attemptId?: string | undefined;
+      limit: number;
+      cursor?: { time: Date; id: string } | undefined;
+    },
+  ): Promise<{
+    items: ProjectEventLogItem[];
+    nextCursor: string | null;
+  } | null>;
   getComparisonDetail(
     runId: string,
     filter?: {

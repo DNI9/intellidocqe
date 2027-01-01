@@ -106,6 +106,13 @@ export function createLocalFolderSource(
   }
 
   return {
+    async submit(request) {
+      const state = await read(request.documentId, false);
+      return {
+        status: state === null ? 'submitted' : 'ready',
+        correlationId: request.correlationId ?? request.documentId,
+      };
+    },
     async checkAvailability(id) {
       return (await read(id, false)) === null ? 'PENDING' : 'READY';
     },

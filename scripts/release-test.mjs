@@ -1671,8 +1671,15 @@ async function main() {
       `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}/events?limit=10&cursor=${encodeURIComponent(evtPage1.json.nextCursor)}`,
     );
     assert.equal(evtPage2.status, 200);
-    assert.equal(evtPage2.json.items.length, 1);
+    assert.ok(evtPage2.json.items.length >= 1);
     assertDisjointIds(evtPage1.json.items, evtPage2.json.items);
+    const allAttemptEventTypes = new Set(
+      [...evtPage1.json.items, ...evtPage2.json.items].map((e) => e.eventType),
+    );
+    assert.ok(
+      allAttemptEventTypes.has('comparison.completed'),
+      `Expected automatic worker event comparison.completed in ${[...allAttemptEventTypes].join(', ')}`,
+    );
     const evtFiltered = await httpJson(
       `${apiBase}/api/v1/reports/attempts/${qaAttempt.json.id}/events?eventType=comparison.queued`,
     );

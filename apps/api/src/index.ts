@@ -1,4 +1,7 @@
-import { createRunService } from '@intellidocqe/application';
+import {
+  createRunService,
+  createTriggerService,
+} from '@intellidocqe/application';
 import {
   openDatabase,
   pingDatabase,
@@ -6,8 +9,10 @@ import {
   createMvpStore,
   createReportingStore,
   createBaselineStore,
+  createTriggerStore,
 } from '@intellidocqe/persistence';
 import { hashRun } from './run-routes.js';
+import { hashTrigger } from './trigger-routes.js';
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
@@ -53,6 +58,14 @@ const artifactStorageDir =
 const artifactStorage = artifactStorageDir
   ? createLocalArtifactStorage(artifactStorageDir)
   : undefined;
+const triggers = db
+  ? createTriggerService(createTriggerStore(db.database), {
+      now: () => new Date(),
+      newId: randomUUID,
+      hash: hashTrigger,
+      storage: artifactStorage,
+    })
+  : undefined;
 const reportingStore = db ? createReportingStore(db.database) : undefined;
 const baselineStore = db ? createBaselineStore(db.database) : undefined;
 const readiness: ReadinessChecks = {};
@@ -77,6 +90,7 @@ const server = createServer(
     reports: reportingStore,
     readiness,
     baselines: baselineStore,
+    triggers,
   }),
 );
 

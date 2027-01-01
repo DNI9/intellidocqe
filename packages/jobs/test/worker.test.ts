@@ -33,7 +33,13 @@ function makeRun(
     pollAttempts: 0,
     attemptCount: 1,
     leaseToken: '33333333-3333-4333-8333-333333333333',
+    scenarioAttemptId: null,
     documentRequestId: null,
+    documentRequestMode: null,
+    documentRequestStatus: null,
+    documentType: null,
+    correlationId: null,
+    payloadArtifact: null,
     generatedArtifact: null,
     goldenArtifact: {
       storageKey: `aa/${'a'.repeat(64)}.pdf`,
@@ -55,6 +61,7 @@ function makeDeps(overrides: {
     claimNext: vi.fn(async () => null),
     renewLease: vi.fn(async () => true),
     releaseLease: vi.fn(async () => {}),
+    markDocumentSubmitted: vi.fn(async () => ({ outcome: 'updated' as const })),
     markWaitingOrTimeout: vi.fn(async () => ({
       outcome: 'updated' as const,
       nextPollAt: new Date(),
@@ -66,6 +73,7 @@ function makeDeps(overrides: {
     ...overrides.jobStore,
   };
   const documents: DocumentAcquisitionService = {
+    submit: vi.fn(async () => ({ status: 'submitted' as const })),
     status: vi.fn(async () => 'PENDING' as const),
     content: vi.fn(async () => null),
     ...overrides.documents,
@@ -228,4 +236,72 @@ it('releases active leases when stopping after shutdown timeout', async () => {
   await new Promise((resolve) => setTimeout(resolve, 25));
   await worker.stop();
   expect(releaseLease).toHaveBeenCalledTimes(1);
+});
+
+it('submits pending trigger-and-fetch requests with stored payload artifact before polling', async () => {
+  const payloadArtifact = {
+    storageKey: `ee/${'e'.repeat(64)}.json`,
+    sha256: 'e'.repeat(64),
+    sizeBytes: 21n,
+  };
+  const submit = vi.fn(async () => ({
+    status: 'submitted' as const,
+    correlationId: 'corr-42',
+  }));
+  const markDocumentSubmitted = vi.fn(async () => ({
+    outcome: 'updated' as const,
+  }));
+  const deps = makeDeps({
+    documents: { submit, content: vi.fn(async () => null) },
+    jobStore: { markDocumentSubmitted },
+    storage: {
+      read: vi.fn(async () => Buffer.from('{"invoiceId":"INV-1"}')),
+    },
+  });
+  const outcome = await processClaimedRun(
+    makeRun({
+      scenarioAttemptId: '55555555-5555-4555-8555-555555555555',
+      documentRequestId: '66666666-6666-4666-8666-666666666666',
+      documentRequestMode: 'trigger-and-fetch',
+      documentRequestStatus: 'pending',
+      documentType: 'invoice',
+      correlationId: 'corr-1',
+      payloadArtifact,
+    }),
+    deps,
+  );
+  expect(outcome).toBe('waiting');
+  expect(submit).toHaveBeenCalledWith({
+    documentId: 'doc-1',
+    documentType: 'invoice',
+    correlationId: 'corr-1',
+    payload: { invoiceId: 'INV-1' },
+  });
+  expect(markDocumentSubmitted).toHaveBeenCalledWith(
+    expect.objectContaining({
+      status: 'submitted',
+      correlationId: 'corr-42',
+    }),
+  );
+});
+
+it('throttles document.waiting execution events to poll 0 and every 5th poll', async () => {
+  const markWaitingOrTimeout = vi.fn<
+    ComparisonJobStore['markWaitingOrTimeout']
+  >(async () => ({
+    outcome: 'updated' as const,
+    nextPollAt: new Date(),
+  }));
+  const deps = makeDeps({ jobStore: { markWaitingOrTimeout } });
+
+  await processClaimedRun(makeRun({ pollAttempts: 0 }), deps);
+  await processClaimedRun(makeRun({ pollAttempts: 1 }), deps);
+  await processClaimedRun(makeRun({ pollAttempts: 4 }), deps);
+
+  const calls = markWaitingOrTimeout.mock.calls.map((c) => c[0]);
+  expect(calls[0]?.eventType).toBe('document.waiting');
+  expect(calls[0]?.eventKey).toContain(':waiting:0');
+  expect(calls[1]?.eventType).toBeUndefined();
+  expect(calls[2]?.eventType).toBe('document.waiting');
+  expect(calls[2]?.eventKey).toContain(':waiting:4');
 });

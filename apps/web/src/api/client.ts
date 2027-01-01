@@ -7,9 +7,11 @@ import type {
   ComparisonDetail,
   ComparisonRunResponse,
   CursorPage,
+  EventLogItem,
   FindingSeverity,
   MvpRecord,
   MvpResource,
+  ProjectEventLogItem,
   ProjectRow,
   ProjectSummary,
   ProjectTreeNode,
@@ -252,6 +254,91 @@ export const api = {
     requestJson<ComparisonDetail>(
       `/api/v1/reports/comparisons/${encodeURIComponent(runId)}${buildQuery(filter)}`,
     ),
+  listAttemptEvents: (
+    attemptId: string,
+    filter: { eventType?: string; limit?: number; cursor?: string } = {},
+  ) =>
+    requestJson<CursorPage<EventLogItem>>(
+      `/api/v1/reports/attempts/${encodeURIComponent(attemptId)}/events${buildQuery(filter)}`,
+    ),
+  listProjectEvents: (
+    projectId: string,
+    filter: {
+      eventType?: string;
+      attemptId?: string;
+      limit?: number;
+      cursor?: string;
+    } = {},
+  ) =>
+    requestJson<CursorPage<ProjectEventLogItem>>(
+      `/api/v1/reports/projects/${encodeURIComponent(projectId)}/events${buildQuery(filter)}`,
+    ),
+  subscribeProjectStream: (
+    projectId: string,
+    handlers: {
+      onSnapshot: (data: {
+        summary: ProjectSummary;
+        events: ProjectEventLogItem[];
+      }) => void;
+      onOpen?: () => void;
+      onError?: () => void;
+    },
+  ): (() => void) => {
+    if (typeof EventSource === 'undefined') {
+      handlers.onError?.();
+      return () => undefined;
+    }
+    const es = new EventSource(
+      `${BASE}/api/v1/reports/projects/${encodeURIComponent(projectId)}/stream`,
+    );
+    es.addEventListener('open', () => handlers.onOpen?.());
+    es.addEventListener('snapshot', (ev) => {
+      try {
+        const data = JSON.parse(String((ev as MessageEvent).data)) as {
+          summary: ProjectSummary;
+          events: ProjectEventLogItem[];
+        };
+        handlers.onSnapshot(data);
+      } catch {
+        // Ignore malformed SSE payload.
+      }
+    });
+    es.addEventListener('error', () => handlers.onError?.());
+    return () => es.close();
+  },
+  subscribeAttemptStream: (
+    attemptId: string,
+    handlers: {
+      onUpdate: (data: {
+        detail: AttemptDetail;
+        events: EventLogItem[];
+      }) => void;
+      onOpen?: () => void;
+      onError?: () => void;
+    },
+  ): (() => void) => {
+    if (typeof EventSource === 'undefined') {
+      handlers.onError?.();
+      return () => undefined;
+    }
+    const es = new EventSource(
+      `${BASE}/api/v1/reports/attempts/${encodeURIComponent(attemptId)}/stream`,
+    );
+    es.addEventListener('open', () => handlers.onOpen?.());
+    es.addEventListener('update', (ev) => {
+      try {
+        const data = JSON.parse(String((ev as MessageEvent).data)) as {
+          detail: AttemptDetail;
+          events: EventLogItem[];
+        };
+        handlers.onUpdate(data);
+      } catch {
+        // Ignore malformed SSE payload.
+      }
+    });
+    es.addEventListener('error', () => handlers.onError?.());
+    return () => es.close();
+  },
   fetchText: async (url: string): Promise<string> => {
     const res = await fetch(url);
     if (!res.ok) {
