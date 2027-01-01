@@ -122,6 +122,7 @@ Additional commands:
 - `npm run test:unit --workspace=@intellidocqe/application` — application unit tests.
 - `npm run test:db --workspace=@intellidocqe/persistence` — PostgreSQL integration tests (requires disposable DB + `DATABASE_URL`).
 - `npm run test:e2e` — full HTTP + worker + crash-recovery release suite (requires `DATABASE_URL`).
+- `npm run seed` — populate a realistic insurance project, 3-level hierarchy, linked tags, versioned approved PDFs, sample PDFs in `seed-pdfs/`, and historical runs (supports `--with-waiting`, `--no-runs`, `--fresh`).
 - `npm run test:workflow` — standalone production workflow trigger & verification script (`scripts/workflow-e2e.mjs`; pass `--keep` to leave realistic match/mismatch data for inspecting the dashboard).
 - `npm run cleanup:orphans` — sweep stale temp/unreferenced files in `ARTIFACT_STORAGE_DIR`.
 - `npm run build:web` / `npm run typecheck:web` — build or typecheck only `apps/web`.
