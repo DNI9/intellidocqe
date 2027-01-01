@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 COPY packages/ ./packages/
 COPY apps/ ./apps/
 COPY tsconfig*.json ./
-RUN npm ci && npm run build
+RUN npm ci && npx tsc -b
 RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules && npm ci --omit=dev --ignore-scripts --workspace=@intellidocqe/worker --workspace=@intellidocqe/application --workspace=@intellidocqe/artifact-storage --workspace=@intellidocqe/config --workspace=@intellidocqe/jobs --workspace=@intellidocqe/observability --workspace=@intellidocqe/pdf-engine --workspace=@intellidocqe/persistence --workspace=@intellidocqe/source-connectors
 
 FROM node:26.13.1-bookworm-slim AS runtime

@@ -61,16 +61,18 @@ Until centralized authentication lands (Phase 9), all functional routes (`/api/v
    npm run dev
    ```
 
-   Or run them separately in two terminals:
+   Or run them separately in terminals:
 
    ```sh
    npm run dev:api
    npm run dev:worker
+   npm run dev:web
    ```
 
    App changes reload automatically. Restart after editing shared packages under `packages/`.
 
 7. **Verify everything is running:**
+   - Web UI (dev proxy to API): `http://127.0.0.1:5173`
    - Liveness: `curl http://127.0.0.1:3000/health` → `{"status":"ok"}`
    - Readiness: `curl http://127.0.0.1:3000/ready` → `{"status":"ready","database":"ok","storage":"ok"}` (or `unconfigured` when `DATABASE_URL` / `ARTIFACT_STORAGE_DIR` are unset)
    - Interactive API docs (Scalar UI): `http://127.0.0.1:3000/docs`
@@ -136,6 +138,7 @@ The API binds to host loopback on port `3000`; put HTTPS in front before public 
 
 - `apps/api` — Express HTTP runtime (`GET /health`, `GET /ready`, `v1` routes, `/openapi.json`, Scalar `/docs`).
 - `apps/worker` — independent PostgreSQL-leased worker runtime (PDF retrieval, comparison, findings).
+- `apps/web` — minimal Vite + React developer console covering catalog, baselines, guided ingestion workflow, runs, history, and reporting (no auth; proxies to `127.0.0.1:3000`).
 - `packages/` — shared contracts (`contracts`), domain/application ports, Drizzle persistence, job runner, PDF engine, source/storage adapters, config, and observability.
 
 ## Documentation index
