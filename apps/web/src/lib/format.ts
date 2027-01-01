@@ -161,3 +161,64 @@ export function parseReportDiffs(rawJson: string): ParsedDiffExcerpt[] {
     return [];
   }
 }
+
+export function humanizeOperation(operation: string): string {
+  switch (operation) {
+    case 'submit':
+      return 'Request PDF';
+    case 'poll':
+      return 'Check status';
+    case 'retrieve':
+      return 'Download PDF';
+    default:
+      return operation.replaceAll('_', ' ');
+  }
+}
+
+export function humanizeEvent(
+  eventType: string,
+  safeMetadata?: Record<string, unknown> | null,
+): string {
+  const verdict =
+    typeof safeMetadata?.['verdict'] === 'string'
+      ? safeMetadata['verdict']
+      : undefined;
+  const reason =
+    typeof safeMetadata?.['reason'] === 'string'
+      ? safeMetadata['reason']
+      : undefined;
+  const failureCode =
+    typeof safeMetadata?.['failureCode'] === 'string'
+      ? safeMetadata['failureCode']
+      : undefined;
+
+  switch (eventType) {
+    case 'workflow.triggered':
+      return 'Test run triggered';
+    case 'document.submitted':
+      return 'Document generation requested';
+    case 'document.submit_retry':
+      return 'Retrying document generation request';
+    case 'document.waiting':
+      return reason === 'source_unavailable'
+        ? 'Waiting for document service to respond'
+        : 'Waiting for generated PDF';
+    case 'document.retrieved':
+      return 'Generated PDF received';
+    case 'comparison.started':
+      return 'Comparing PDF against approved version';
+    case 'comparison.completed':
+      if (verdict === 'match') return 'Comparison finished — Matched';
+      if (verdict === 'mismatch')
+        return 'Comparison finished — Differences found';
+      return 'Comparison finished';
+    case 'comparison.failed':
+      return failureCode
+        ? `Comparison failed (${failureCode.replaceAll('_', ' ').toLowerCase()})`
+        : 'Comparison failed';
+    case 'comparison.timed_out':
+      return 'Timed out waiting for generated PDF';
+    default:
+      return eventType.replaceAll('.', ' · ').replaceAll('_', ' ');
+  }
+}

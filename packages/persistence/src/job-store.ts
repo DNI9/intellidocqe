@@ -41,7 +41,7 @@ async function ensureArtifact(
 async function appendDocumentAttempt(
   tx: DbExecutor,
   documentRequestId: string,
-  operation: 'poll' | 'retrieve',
+  operation: 'submit' | 'poll' | 'retrieve',
   status: 'success' | 'pending' | 'error',
   errorCode: string | null,
 ): Promise<void> {
@@ -62,11 +62,42 @@ async function appendDocumentAttempt(
   `);
 }
 
+async function appendAttemptEvent(
+  tx: DbExecutor,
+  attemptId: string | null,
+  eventKey: string,
+  eventType: string,
+  safeMetadata: JsonObject = {},
+): Promise<void> {
+  if (!attemptId) return;
+  await tx.execute(sql`
+    INSERT INTO intellidocqe.execution_events (
+      id, attempt_id, event_key, event_type, safe_metadata
+    ) VALUES (
+      ${randomUUID()},
+      ${attemptId},
+      ${eventKey},
+      ${eventType},
+      ${JSON.stringify(safeMetadata)}::jsonb
+    )
+    ON CONFLICT (attempt_id, event_key) DO NOTHING
+  `);
+}
+
 async function advanceDocumentRequestIfOpen(
   tx: DbExecutor,
   documentRequestId: string,
-  nextStatus: 'ready' | 'failed' | 'timed_out',
+  nextStatus: 'submitted' | 'ready' | 'failed' | 'timed_out',
 ): Promise<void> {
+  if (nextStatus === 'submitted') {
+    await tx.execute(sql`
+      UPDATE intellidocqe.document_requests
+      SET status = 'submitted'
+      WHERE id = ${documentRequestId}
+        AND status = 'pending'
+    `);
+    return;
+  }
   await tx.execute(sql`
     UPDATE intellidocqe.document_requests
     SET status = ${nextStatus}
@@ -114,6 +145,7 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
             r.poll_attempts,
             r.attempt_count,
             r.lease_token,
+            r.scenario_attempt_id,
             r.document_request_id,
             r.generated_artifact_id,
             (r.deadline_at <= statement_timestamp()) AS deadline_exceeded
@@ -152,6 +184,64 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
           };
         }
 
+        const documentRequestId =
+          row['document_request_id'] === null
+            ? null
+            : String(row['document_request_id']);
+        let documentRequestMode: 'fetch-only' | 'trigger-and-fetch' | null =
+          null;
+        let documentRequestStatus:
+          | 'pending'
+          | 'submitted'
+          | 'ready'
+          | 'failed'
+          | 'timed_out'
+          | null = null;
+        let documentType: string | null = null;
+        let correlationId: string | null = null;
+        let payloadArtifact: StoredArtifact | null = null;
+
+        if (documentRequestId) {
+          const drResult = await tx.execute(sql`
+            SELECT
+              dr.mode,
+              dr.status,
+              dr.document_type,
+              dr.correlation_id,
+              pa.storage_key AS payload_storage_key,
+              pa.sha256 AS payload_sha256,
+              pa.size_bytes AS payload_size_bytes
+            FROM intellidocqe.document_requests dr
+            LEFT JOIN intellidocqe.artifacts pa ON pa.id = dr.payload_artifact_id
+            WHERE dr.id = ${documentRequestId}
+            LIMIT 1
+          `);
+          const dr = drResult.rows[0];
+          if (dr) {
+            documentRequestMode = String(dr['mode']) as
+              | 'fetch-only'
+              | 'trigger-and-fetch';
+            documentRequestStatus = String(dr['status']) as
+              | 'pending'
+              | 'submitted'
+              | 'ready'
+              | 'failed'
+              | 'timed_out';
+            documentType = String(dr['document_type']);
+            correlationId =
+              dr['correlation_id'] === null
+                ? null
+                : String(dr['correlation_id']);
+            if (dr['payload_storage_key'] !== null) {
+              payloadArtifact = {
+                storageKey: String(dr['payload_storage_key']),
+                sha256: String(dr['payload_sha256']),
+                sizeBytes: BigInt(String(dr['payload_size_bytes'])),
+              };
+            }
+          }
+        }
+
         const result: ClaimedComparisonRun = {
           id: String(row['id']),
           baselineVersionId: String(row['baseline_version_id']),
@@ -163,10 +253,16 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
           pollAttempts: Number(row['poll_attempts']),
           attemptCount: Number(row['attempt_count']),
           leaseToken: String(row['lease_token']),
-          documentRequestId:
-            row['document_request_id'] === null
+          scenarioAttemptId:
+            row['scenario_attempt_id'] === null
               ? null
-              : String(row['document_request_id']),
+              : String(row['scenario_attempt_id']),
+          documentRequestId,
+          documentRequestMode,
+          documentRequestStatus,
+          documentType,
+          correlationId,
+          payloadArtifact,
           generatedArtifact,
           goldenArtifact: {
             storageKey: String(golden['storage_key']),
@@ -207,18 +303,67 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
       `);
     },
 
+    async markDocumentSubmitted({ id, leaseToken, status, correlationId }) {
+      return db.transaction(async (tx) => {
+        const locked = await tx.execute(sql`
+          SELECT id, scenario_attempt_id, document_request_id, source_reference
+          FROM intellidocqe.comparison_runs
+          WHERE id = ${id}
+            AND lease_token = ${leaseToken}
+            AND status IN ('queued', 'waiting', 'running')
+          FOR UPDATE
+        `);
+        const row = locked.rows[0];
+        if (!row) return { outcome: 'stale_lease' };
+        const documentRequestId =
+          row['document_request_id'] === null
+            ? null
+            : String(row['document_request_id']);
+        const attemptId =
+          row['scenario_attempt_id'] === null
+            ? null
+            : String(row['scenario_attempt_id']);
+        if (documentRequestId) {
+          await appendDocumentAttempt(
+            tx,
+            documentRequestId,
+            'submit',
+            'success',
+            null,
+          );
+          await advanceDocumentRequestIfOpen(tx, documentRequestId, status);
+        }
+        await appendAttemptEvent(
+          tx,
+          attemptId,
+          `worker:${id}:document.submitted`,
+          'document.submitted',
+          {
+            sourceReference: String(row['source_reference']),
+            status,
+            ...(correlationId ? { correlationId } : {}),
+          },
+        );
+        return { outcome: 'updated' };
+      });
+    },
+
     async markWaitingOrTimeout({
       id,
       leaseToken,
       backoffMs,
       errorCode,
       recordDocumentAttempt,
+      eventType,
+      eventKey,
     }) {
       return db.transaction(async (tx) => {
         const locked = await tx.execute(sql`
           SELECT
             id,
+            scenario_attempt_id,
             document_request_id,
+            source_reference,
             (
               statement_timestamp() >= deadline_at
               OR (statement_timestamp() + (${backoffMs} * interval '1 millisecond')) >= deadline_at
@@ -232,6 +377,10 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
         const row = locked.rows[0];
         if (!row) return { outcome: 'stale_lease', nextPollAt: null };
 
+        const attemptId =
+          row['scenario_attempt_id'] === null
+            ? null
+            : String(row['scenario_attempt_id']);
         const documentRequestId =
           row['document_request_id'] === null
             ? null
@@ -268,6 +417,16 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
               'timed_out',
             );
           }
+          await appendAttemptEvent(
+            tx,
+            attemptId,
+            `worker:${id}:comparison.timed_out`,
+            'comparison.timed_out',
+            {
+              failureCode,
+              sourceReference: String(row['source_reference']),
+            },
+          );
           return { outcome: 'timed_out', nextPollAt: null };
         }
 
@@ -288,7 +447,7 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
             updated_at = statement_timestamp()
           WHERE id = ${id}
             AND lease_token = ${leaseToken}
-          RETURNING next_poll_at
+          RETURNING next_poll_at, poll_attempts
         `);
         const nextRow = updated.rows[0];
         if (documentRequestId && recordDocumentAttempt) {
@@ -299,6 +458,13 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
             recordDocumentAttempt.status,
             recordDocumentAttempt.errorCode ?? null,
           );
+        }
+        if (eventType && eventKey) {
+          await appendAttemptEvent(tx, attemptId, eventKey, eventType, {
+            sourceReference: String(row['source_reference']),
+            pollAttempts: Number(nextRow?.['poll_attempts'] ?? 0),
+            ...(errorCode ? { errorCode } : {}),
+          });
         }
         return {
           outcome: 'updated',
@@ -312,7 +478,7 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
     async markRunning({ id, leaseToken, artifactId, artifact }) {
       return db.transaction(async (tx) => {
         const locked = await tx.execute(sql`
-          SELECT id, generated_artifact_id, document_request_id
+          SELECT id, scenario_attempt_id, generated_artifact_id, document_request_id, source_reference
           FROM intellidocqe.comparison_runs
           WHERE id = ${id}
             AND lease_token = ${leaseToken}
@@ -322,8 +488,13 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
         const row = locked.rows[0];
         if (!row) return { outcome: 'stale_lease' };
 
+        const attemptId =
+          row['scenario_attempt_id'] === null
+            ? null
+            : String(row['scenario_attempt_id']);
         const storedArtifactId = await ensureArtifact(tx, artifactId, artifact);
-        if (row['generated_artifact_id'] === null) {
+        const firstRetrieval = row['generated_artifact_id'] === null;
+        if (firstRetrieval) {
           await tx.execute(sql`
             UPDATE intellidocqe.comparison_runs
             SET
@@ -361,6 +532,28 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
           );
           await advanceDocumentRequestIfOpen(tx, documentRequestId, 'ready');
         }
+        if (firstRetrieval) {
+          await appendAttemptEvent(
+            tx,
+            attemptId,
+            `worker:${id}:document.retrieved`,
+            'document.retrieved',
+            {
+              sourceReference: String(row['source_reference']),
+              sizeBytes: String(artifact.sizeBytes),
+            },
+          );
+        }
+        await appendAttemptEvent(
+          tx,
+          attemptId,
+          `worker:${id}:comparison.started`,
+          'comparison.started',
+          {
+            comparisonRunId: id,
+            sourceReference: String(row['source_reference']),
+          },
+        );
         return { outcome: 'updated' };
       });
     },
@@ -377,7 +570,7 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
     }) {
       return db.transaction(async (tx) => {
         const locked = await tx.execute(sql`
-          SELECT id, generated_artifact_id
+          SELECT id, scenario_attempt_id, generated_artifact_id, source_reference
           FROM intellidocqe.comparison_runs
           WHERE id = ${id}
             AND lease_token = ${leaseToken}
@@ -388,6 +581,10 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
         if (!row || row['generated_artifact_id'] === null) {
           return { outcome: 'stale_lease' };
         }
+        const attemptId =
+          row['scenario_attempt_id'] === null
+            ? null
+            : String(row['scenario_attempt_id']);
         const generatedArtifactId = String(row['generated_artifact_id']);
         const storedReportId = await ensureArtifact(
           tx,
@@ -441,6 +638,18 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
           WHERE id = ${id}
             AND lease_token = ${leaseToken}
         `);
+        await appendAttemptEvent(
+          tx,
+          attemptId,
+          `worker:${id}:comparison.completed`,
+          'comparison.completed',
+          {
+            comparisonRunId: id,
+            sourceReference: String(row['source_reference']),
+            verdict,
+            findingCount: findings.length,
+          },
+        );
         return { outcome: 'updated' };
       });
     },
@@ -462,10 +671,14 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
           WHERE id = ${id}
             AND lease_token = ${leaseToken}
             AND status IN ('queued', 'waiting', 'running')
-          RETURNING document_request_id
+          RETURNING scenario_attempt_id, document_request_id, source_reference
         `);
         const row = updated.rows[0];
         if (!row) return { outcome: 'stale_lease' };
+        const attemptId =
+          row['scenario_attempt_id'] === null
+            ? null
+            : String(row['scenario_attempt_id']);
         const documentRequestId =
           row['document_request_id'] === null
             ? null
@@ -480,6 +693,17 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
           );
           await advanceDocumentRequestIfOpen(tx, documentRequestId, 'failed');
         }
+        await appendAttemptEvent(
+          tx,
+          attemptId,
+          `worker:${id}:comparison.failed`,
+          'comparison.failed',
+          {
+            comparisonRunId: id,
+            sourceReference: String(row['source_reference']),
+            failureCode,
+          },
+        );
         return { outcome: 'updated' };
       });
     },
@@ -487,7 +711,7 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
     async markTimedOut({ id, leaseToken, failureCode }) {
       return db.transaction(async (tx) => {
         const locked = await tx.execute(sql`
-          SELECT document_request_id, generated_artifact_id
+          SELECT scenario_attempt_id, document_request_id, generated_artifact_id, source_reference
           FROM intellidocqe.comparison_runs
           WHERE id = ${id}
             AND lease_token = ${leaseToken}
@@ -496,6 +720,10 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
         `);
         const row = locked.rows[0];
         if (!row) return { outcome: 'stale_lease' };
+        const attemptId =
+          row['scenario_attempt_id'] === null
+            ? null
+            : String(row['scenario_attempt_id']);
         await tx.execute(sql`
           UPDATE intellidocqe.comparison_runs
           SET
@@ -529,6 +757,17 @@ export function createComparisonJobStore(db: Database): ComparisonJobStore {
             'timed_out',
           );
         }
+        await appendAttemptEvent(
+          tx,
+          attemptId,
+          `worker:${id}:comparison.timed_out`,
+          'comparison.timed_out',
+          {
+            comparisonRunId: id,
+            sourceReference: String(row['source_reference']),
+            failureCode,
+          },
+        );
         return { outcome: 'updated' };
       });
     },

@@ -160,7 +160,7 @@ External automation scenario (e.g., Cucumber) with test data → Project/LOB/Tra
 | 6     | PDF comparison                         | Complete (`pdfjs-dist` comparator, findings, JSON report artifacts)     | `a9eca12`                       |
 | 7     | External ingestion contracts (backend) | Complete (local-dev scope; shared `v1` schemas, docs, non-blocking)     | `04b922b`                       |
 | 8     | Reporting APIs                         | Complete (local-dev scope; `0009` indexes, `/api/v1/reports` APIs)      | `04b922b`                       |
-| 9     | Frontend/security                      | Not started                                                             |                                 |
+| 9     | Frontend/security                      | In progress (dashboard + live SSE/trigger done; auth/RBAC pending)      | `0b3554d`, `d51bd87`            |
 | 10    | MVP validation                         | In progress (backend E2E, baseline API & CI done; Phase 9/Windows open) | `50c592e`, `ee65680`, `aa9dd12` |
 
 ## Agent handoff template

@@ -53,7 +53,19 @@ export interface ClaimedComparisonRun {
   pollAttempts: number;
   attemptCount: number;
   leaseToken: string;
+  scenarioAttemptId: string | null;
   documentRequestId: string | null;
+  documentRequestMode: 'fetch-only' | 'trigger-and-fetch' | null;
+  documentRequestStatus:
+    | 'pending'
+    | 'submitted'
+    | 'ready'
+    | 'failed'
+    | 'timed_out'
+    | null;
+  documentType: string | null;
+  correlationId: string | null;
+  payloadArtifact: StoredArtifact | null;
   generatedArtifact: StoredArtifact | null;
   goldenArtifact: StoredArtifact;
   deadlineExceeded: boolean;
@@ -77,6 +89,12 @@ export interface ComparisonJobStore {
     leaseSeconds: number;
   }): Promise<boolean>;
   releaseLease(input: { id: string; leaseToken: string }): Promise<void>;
+  markDocumentSubmitted(input: {
+    id: string;
+    leaseToken: string;
+    status: 'submitted' | 'ready';
+    correlationId?: string | null | undefined;
+  }): Promise<{ outcome: 'updated' | 'stale_lease' }>;
   markWaitingOrTimeout(input: {
     id: string;
     leaseToken: string;
@@ -84,11 +102,13 @@ export interface ComparisonJobStore {
     errorCode?: string | undefined;
     recordDocumentAttempt?:
       | {
-          operation: 'poll' | 'retrieve';
+          operation: 'submit' | 'poll' | 'retrieve';
           status: 'pending' | 'error';
           errorCode?: string;
         }
       | undefined;
+    eventType?: string | undefined;
+    eventKey?: string | undefined;
   }): Promise<MarkWaitingResult>;
   markRunning(input: {
     id: string;
@@ -111,7 +131,7 @@ export interface ComparisonJobStore {
     leaseToken: string;
     failureCode: string;
     recordDocumentAttempt?:
-      | { operation: 'poll' | 'retrieve'; errorCode: string }
+      | { operation: 'submit' | 'poll' | 'retrieve'; errorCode: string }
       | undefined;
   }): Promise<{ outcome: 'updated' | 'stale_lease' }>;
   markTimedOut(input: {

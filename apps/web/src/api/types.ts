@@ -212,6 +212,33 @@ export interface AttemptDetail {
     }
   >;
   evidence: EvidenceMetadata[];
+  documentAttempts?: DocumentRequestAttemptItem[];
+}
+
+export interface DocumentRequestAttemptItem {
+  id: string;
+  documentRequestId: string;
+  attemptNumber: number;
+  operation: 'submit' | 'poll' | 'retrieve';
+  status: 'success' | 'pending' | 'error';
+  errorCode: string | null;
+  occurredAt: string;
+}
+
+export interface EventLogItem {
+  id: string;
+  attemptId: string;
+  eventKey: string;
+  eventType: string;
+  safeMetadata: Record<string, unknown>;
+  occurredAt: string;
+}
+
+export interface ProjectEventLogItem extends EventLogItem {
+  testCaseName: string;
+  attemptNumber: number;
+  exampleKey: string;
+  environment: string;
 }
 
 export interface ComparisonFinding {

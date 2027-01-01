@@ -457,7 +457,15 @@ test('Phase 7+8 non-blocking completion, post-attempt events, hierarchy rollups,
     });
     assert.equal(futureEvents?.items.length, 0);
     assert.ok(evPage2);
-    assert.equal(evPage2.items.length, 1);
+    const page2Types = new Set(evPage2.items.map((e) => e.eventType));
+    assert.ok(
+      evPage2.items.length >= 1,
+      'Expected remaining events on page 2 including worker lifecycle events',
+    );
+    assert.ok(
+      page2Types.has('comparison.queued') ||
+        allEvents.items[0].eventType === 'comparison.queued',
+    );
 
     const filteredEvents = await reportingStore.listAttemptEvents(attemptAId, {
       eventType: 'comparison.queued',

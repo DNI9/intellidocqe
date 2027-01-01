@@ -6,6 +6,7 @@ import {
   type ComparisonJobStore,
   type ComparisonSettings,
   type DocumentAcquisitionService,
+  type JsonObject,
   type PdfComparatorPort,
 } from '@intellidocqe/application';
 
@@ -155,6 +156,86 @@ export async function processClaimedRun(
     );
 
     if (!generatedArtifact) {
+      if (
+        run.documentRequestId &&
+        run.documentRequestMode === 'trigger-and-fetch' &&
+        run.documentRequestStatus === 'pending'
+      ) {
+        let payload: JsonObject | null = null;
+        if (run.payloadArtifact) {
+          try {
+            const payloadBytes = await deps.storage.read(run.payloadArtifact);
+            const parsed: unknown = JSON.parse(
+              Buffer.from(payloadBytes).toString('utf8'),
+            );
+            if (
+              parsed &&
+              typeof parsed === 'object' &&
+              !Array.isArray(parsed)
+            ) {
+              payload = parsed as JsonObject;
+            }
+          } catch (error) {
+            deps.logger.warn(
+              { runId: run.id, err: error },
+              'failed to read stored document generation payload',
+            );
+            const failed = await deps.jobStore.markFailed({
+              id: run.id,
+              leaseToken: run.leaseToken,
+              failureCode: 'PAYLOAD_READ_ERROR',
+              recordDocumentAttempt: {
+                operation: 'submit',
+                errorCode: 'PAYLOAD_READ_ERROR',
+              },
+            });
+            return failed.outcome === 'updated' ? 'failed' : 'stale_lease';
+          }
+        }
+        try {
+          const submitted = await deps.documents.submit({
+            documentId: run.sourceReference,
+            documentType: run.documentType ?? 'document',
+            correlationId: run.correlationId,
+            payload,
+          });
+          const marked = await deps.jobStore.markDocumentSubmitted({
+            id: run.id,
+            leaseToken: run.leaseToken,
+            status: submitted.status,
+            correlationId: submitted.correlationId ?? run.correlationId,
+          });
+          if (marked.outcome === 'stale_lease') return 'stale_lease';
+        } catch (error) {
+          if (error instanceof DocumentError && error.code !== 'UNAVAILABLE') {
+            const failed = await deps.jobStore.markFailed({
+              id: run.id,
+              leaseToken: run.leaseToken,
+              failureCode: error.code,
+              recordDocumentAttempt: {
+                operation: 'submit',
+                errorCode: error.code,
+              },
+            });
+            return failed.outcome === 'updated' ? 'failed' : 'stale_lease';
+          }
+          const waited = await deps.jobStore.markWaitingOrTimeout({
+            id: run.id,
+            leaseToken: run.leaseToken,
+            backoffMs,
+            errorCode: 'SOURCE_UNAVAILABLE',
+            recordDocumentAttempt: {
+              operation: 'submit',
+              status: 'error',
+              errorCode: 'SOURCE_UNAVAILABLE',
+            },
+            eventType: 'document.submit_retry',
+            eventKey: `worker:${run.id}:submit_retry:${run.pollAttempts}`,
+          });
+          return waited.outcome === 'updated' ? 'waiting' : waited.outcome;
+        }
+      }
+
       let bytes: Uint8Array | null;
       try {
         bytes = await deps.documents.content(run.sourceReference);
@@ -171,6 +252,8 @@ export async function processClaimedRun(
                 status: 'error',
                 errorCode: 'SOURCE_UNAVAILABLE',
               },
+              eventType: 'document.waiting',
+              eventKey: `worker:${run.id}:source_unavailable:${run.pollAttempts}`,
             });
             return waited.outcome === 'updated' ? 'waiting' : waited.outcome;
           }
@@ -195,11 +278,15 @@ export async function processClaimedRun(
             status: 'error',
             errorCode: 'SOURCE_UNAVAILABLE',
           },
+          eventType: 'document.waiting',
+          eventKey: `worker:${run.id}:source_unavailable:${run.pollAttempts}`,
         });
         return waited.outcome === 'updated' ? 'waiting' : waited.outcome;
       }
 
       if (bytes === null) {
+        const shouldEmitWaiting =
+          run.pollAttempts === 0 || (run.pollAttempts + 1) % 5 === 0;
         const waited = await deps.jobStore.markWaitingOrTimeout({
           id: run.id,
           leaseToken: run.leaseToken,
@@ -208,6 +295,12 @@ export async function processClaimedRun(
             operation: 'poll',
             status: 'pending',
           },
+          ...(shouldEmitWaiting
+            ? {
+                eventType: 'document.waiting',
+                eventKey: `worker:${run.id}:waiting:${run.pollAttempts}`,
+              }
+            : {}),
         });
         return waited.outcome === 'updated' ? 'waiting' : waited.outcome;
       }

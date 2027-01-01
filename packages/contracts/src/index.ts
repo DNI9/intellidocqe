@@ -290,4 +290,83 @@ export const uploadBaselineVersionQuerySchema = z.strictObject({
   version: z.coerce.number().int().positive().optional(),
 });
 
+// Single-call workflow trigger schema (POST /api/v1/triggers).
+export const triggerStepSchema = z.strictObject({
+  sequenceNo: z.int().nonnegative().optional(),
+  name: nameSchema,
+  status: stepStatusSchema,
+  durationMs: z.int().nonnegative().optional(),
+  errorMessage: z.string().max(4000).optional(),
+});
+
+export const triggerWorkflowSchema = z
+  .strictObject({
+    testCaseId: uuidSchema.optional(),
+    binding: z
+      .strictObject({
+        framework: keySchema,
+        repository: keySchema,
+        tag: keySchema,
+      })
+      .optional(),
+    projectKey: keySchema.optional(),
+    caseKey: keySchema.optional(),
+    environment: keySchema.default('default'),
+    externalRunId: keySchema.optional(),
+    externalExecutionId: keySchema.optional(),
+    exampleKey: keySchema.optional(),
+    gitCommit: keySchema.optional(),
+    ciId: keySchema.optional(),
+    tags: z.array(keySchema).max(100).optional(),
+    automationStatus: attemptStatusSchema.default('passed'),
+    durationMs: z.int().nonnegative().optional(),
+    steps: z.array(triggerStepSchema).max(200).optional(),
+    documentType: keySchema,
+    sourceReference: documentIdSchema.optional(),
+    mode: z
+      .enum(['trigger-and-fetch', 'fetch-only'])
+      .default('trigger-and-fetch'),
+    correlationId: keySchema.optional(),
+    payload: z.record(z.string(), z.unknown()).optional(),
+    baselineVersionId: uuidSchema.optional(),
+    baselineId: uuidSchema.optional(),
+    baselineVersion: z.int().positive().optional(),
+    ignoreWhitespace: z.boolean().default(false),
+    timeoutSeconds: z.number().int().min(10).max(3600).default(120),
+    closeBatch: z.boolean().optional(),
+  })
+  .superRefine((v, ctx) => {
+    const hasId = Boolean(v.testCaseId);
+    const hasBinding = Boolean(v.binding);
+    const hasKeyPair = Boolean(v.projectKey && v.caseKey);
+    const count = [hasId, hasBinding, hasKeyPair].filter(Boolean).length;
+    if (count !== 1) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Provide exactly one of testCaseId, binding, or projectKey + caseKey',
+      });
+    }
+    if (Boolean(v.projectKey) !== Boolean(v.caseKey)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'projectKey and caseKey must be provided together',
+      });
+    }
+    if (v.baselineVersion !== undefined && !v.baselineId) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'baselineVersion requires baselineId',
+      });
+    }
+  });
+export type TriggerWorkflowContract = z.infer<typeof triggerWorkflowSchema>;
+
+export const projectEventsQuerySchema = z.strictObject({
+  eventType: keySchema.optional(),
+  attemptId: uuidSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(100).default(30),
+  cursor: z.string().max(512).optional(),
+});
+
 export { buildOpenApiDocument, type OpenApiDocument } from './openapi.js';

@@ -226,136 +226,117 @@ async function main() {
     assert.equal(uploaded.status, 201, uploaded.text);
     const baselineVersionId = uploaded.json.version.id;
 
-    // 4. Drive two full non-blocking runs (match & mismatch)
+    // 4. Drive two single-call triggered runs (match & mismatch)
     async function runScenario({ label, environment, docId, pdfBytes }) {
-      const batch = await httpJson(`${apiBase}/api/v1/mvp/execution_batches`, {
-        method: 'POST',
-        body: JSON.stringify({
-          project_id: projectId,
-          external_run_id: `nightly-${label}-${suffix}`,
+      const idemKey = `wf-trig-${label}-${suffix}`;
+      const triggerBody = {
+        binding: {
           framework: 'cucumber-jvm',
-          environment,
-        }),
-      });
-      assert.equal(batch.status, 201, batch.text);
-
-      const scenarioRun = await httpJson(
-        `${apiBase}/api/v1/mvp/scenario_runs`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            project_id: projectId,
-            batch_id: batch.json.id,
-            test_case_id: testCase.json.id,
-            example_key: label,
-            external_execution_id: `exec-${label}-${suffix}`,
-            tags: ['@invoice_pdf'],
-          }),
+          repository: 'acme/billing-tests',
+          tag: '@invoice_pdf',
         },
-      );
-      assert.equal(scenarioRun.status, 201, scenarioRun.text);
-
-      const attempt = await httpJson(
-        `${apiBase}/api/v1/mvp/scenario_attempts`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            scenario_run_id: scenarioRun.json.id,
-            attempt_number: 1,
-          }),
+        environment,
+        documentType: 'invoice',
+        sourceReference: docId,
+        exampleKey: label,
+        timeoutSeconds: 60,
+        steps: [
+          {
+            sequenceNo: 1,
+            name: 'Trigger monthly invoice PDF',
+            status: 'passed',
+            durationMs: 420,
+          },
+        ],
+        payload: {
+          invoiceNumber: `INV-${label.toUpperCase()}`,
+          customer: 'Acme Corp',
         },
-      );
-      assert.equal(attempt.status, 201, attempt.text);
+      };
 
-      const step = await httpJson(`${apiBase}/api/v1/mvp/step_results`, {
+      const trig = await httpJson(`${apiBase}/api/v1/triggers`, {
         method: 'POST',
-        body: JSON.stringify({
-          attempt_id: attempt.json.id,
-          sequence_no: 1,
-          name: 'Generate monthly invoice PDF',
-          status: 'passed',
-          duration_ms: 420,
-        }),
+        headers: { 'Idempotency-Key': idemKey },
+        body: JSON.stringify(triggerBody),
       });
-      assert.equal(step.status, 201, step.text);
+      assert.equal(trig.status, 201, trig.text);
+      assert.equal(trig.json.reused, false);
+      assert.equal(trig.json.automationStatus, 'passed');
 
-      const docReq = await httpJson(`${apiBase}/api/v1/mvp/document_requests`, {
+      // Verify idempotent replay returns 200 with the same attempt/comparison IDs
+      const replay = await httpJson(`${apiBase}/api/v1/triggers`, {
         method: 'POST',
-        body: JSON.stringify({
-          attempt_id: attempt.json.id,
-          request_key: `req-${label}`,
-          document_type: 'invoice',
-          source_type: 'local',
-          source_reference: docId,
-          mode: 'fetch-only',
-          deadline_at: new Date(Date.now() + 600_000).toISOString(),
-        }),
+        headers: { 'Idempotency-Key': idemKey },
+        body: JSON.stringify(triggerBody),
       });
-      assert.equal(docReq.status, 201, docReq.text);
+      assert.equal(replay.status, 200, replay.text);
+      assert.equal(replay.json.reused, true);
+      assert.equal(replay.json.attemptId, trig.json.attemptId);
+      assert.equal(replay.json.comparisonRunId, trig.json.comparisonRunId);
 
-      const cmp = await httpJson(`${apiBase}/api/v1/comparison-runs`, {
-        method: 'POST',
-        headers: { 'Idempotency-Key': `wf-${label}-${suffix}` },
-        body: JSON.stringify({
-          baselineVersionId,
-          source: { type: 'local', documentId: docId },
-          comparisonOptions: { ignoreWhitespace: false },
-          timeoutSeconds: 60,
-          scenarioAttemptId: attempt.json.id,
-          documentRequestId: docReq.json.id,
-        }),
-      });
-      assert.equal(cmp.status, 201, cmp.text);
-
-      // Non-blocking: finish the automation attempt before the PDF is published.
-      const finished = await httpJson(
-        `${apiBase}/api/v1/mvp/scenario_attempts/${attempt.json.id}/finish`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ status: 'passed', duration_ms: 510 }),
-        },
+      // Before publishing the PDF, confirm worker transitions the request to submitted/waiting.
+      let sawWaitingOrSubmitted = false;
+      const waitDeadline = Date.now() + 10_000;
+      while (Date.now() < waitDeadline) {
+        const [attemptRes, summaryRes] = await Promise.all([
+          httpJson(`${apiBase}/api/v1/reports/attempts/${trig.json.attemptId}`),
+          httpJson(`${apiBase}/api/v1/reports/projects/${projectId}/summary`),
+        ]);
+        assert.equal(attemptRes.status, 200, attemptRes.text);
+        assert.equal(summaryRes.status, 200, summaryRes.text);
+        const docStatus = attemptRes.json.documentRequests?.[0]?.status;
+        if (
+          docStatus === 'submitted' &&
+          summaryRes.json.comparison.waiting >= 1
+        ) {
+          sawWaitingOrSubmitted = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      assert.ok(
+        sawWaitingOrSubmitted,
+        `Expected ${label} run to reach document status "submitted" and summary.waiting >= 1 before PDF publish`,
       );
-      assert.equal(finished.status, 200, finished.text);
-
-      const event = await httpJson(`${apiBase}/api/v1/mvp/execution_events`, {
-        method: 'POST',
-        body: JSON.stringify({
-          attempt_id: attempt.json.id,
-          event_key: `evt-${label}-${suffix}`,
-          event_type: 'comparison.queued',
-          safe_metadata: { note: 'non-blocking handoff' },
-        }),
-      });
-      assert.equal(event.status, 201, event.text);
-
-      const evUpload = await httpJson(
-        `${apiBase}/api/v1/mvp/evidence-upload/attempt/${attempt.json.id}?kind=log`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'text/plain' },
-          body: `Workflow verification log for ${label} run.\n`,
-        },
-      );
-      assert.equal(evUpload.status, 201, evUpload.text);
-
-      const batchDone = await httpJson(
-        `${apiBase}/api/v1/mvp/execution_batches/${batch.json.id}/finish`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ status: 'passed' }),
-        },
-      );
-      assert.equal(batchDone.status, 200, batchDone.text);
 
       // Now simulate external PDF generation completing asynchronously.
       createdFiles.push(await publishPdfAtomically(docId, pdfBytes));
 
-      const detail = await waitForComparison(cmp.json.id);
+      const detail = await waitForComparison(trig.json.comparisonRunId);
+      const eventsRes = await httpJson(
+        `${apiBase}/api/v1/reports/attempts/${trig.json.attemptId}/events?limit=50`,
+      );
+      assert.equal(eventsRes.status, 200, eventsRes.text);
+      const eventTypes = new Set(eventsRes.json.items.map((e) => e.eventType));
+      assert.ok(
+        eventTypes.has('workflow.triggered'),
+        `Expected workflow.triggered event in ${[...eventTypes].join(', ')}`,
+      );
+      assert.ok(
+        eventTypes.has('document.submitted'),
+        `Expected document.submitted event in ${[...eventTypes].join(', ')}`,
+      );
+      assert.ok(
+        eventTypes.has('comparison.completed'),
+        `Expected comparison.completed event in ${[...eventTypes].join(', ')}`,
+      );
+
+      const attemptDone = await httpJson(
+        `${apiBase}/api/v1/reports/attempts/${trig.json.attemptId}`,
+      );
+      assert.equal(attemptDone.status, 200, attemptDone.text);
+      assert.equal(attemptDone.json.documentRequests?.[0]?.status, 'ready');
+      assert.ok(
+        (attemptDone.json.documentAttempts?.length ?? 0) >= 2,
+        'Expected submit + retrieve document request attempts',
+      );
+
       return {
-        batchId: batch.json.id,
-        attemptId: attempt.json.id,
-        comparisonId: cmp.json.id,
+        batchId: trig.json.batchId,
+        attemptId: trig.json.attemptId,
+        comparisonId: trig.json.comparisonRunId,
         detail,
+        eventCount: eventsRes.json.items.length,
       };
     }
 
@@ -372,7 +353,7 @@ async function main() {
       pdfBytes: mismatchBytes,
     });
 
-    // 5. Verify separate statuses and report excerpts via HTTP
+    // 5. Verify separate statuses, report excerpts, and project events via HTTP
     assert.equal(matchRun.detail.comparisonStatus, 'completed');
     assert.equal(matchRun.detail.comparisonVerdict, 'match');
     assert.equal(matchRun.detail.findingsTotal, 0);
@@ -401,14 +382,22 @@ async function main() {
     assert.match(textDiff.details.expectedExcerpt, /\$125\.00/);
     assert.match(textDiff.details.actualExcerpt, /\$199\.00/);
 
-    const summary = await httpJson(
-      `${apiBase}/api/v1/reports/projects/${projectId}/summary`,
-    );
+    const [summary, projectEvents] = await Promise.all([
+      httpJson(`${apiBase}/api/v1/reports/projects/${projectId}/summary`),
+      httpJson(
+        `${apiBase}/api/v1/reports/projects/${projectId}/events?limit=20`,
+      ),
+    ]);
     assert.equal(summary.status, 200, summary.text);
     assert.equal(summary.json.automation.passed, 2);
     assert.equal(summary.json.comparison.completed, 2);
     assert.equal(summary.json.comparison.match, 1);
     assert.equal(summary.json.comparison.mismatch, 1);
+    assert.equal(projectEvents.status, 200, projectEvents.text);
+    assert.ok(
+      projectEvents.json.items.length >= 6,
+      'Expected project activity events across both triggered runs',
+    );
 
     const output = {
       ok: true,
@@ -420,12 +409,14 @@ async function main() {
         attemptId: matchRun.attemptId,
         comparisonId: matchRun.comparisonId,
         verdict: matchRun.detail.comparisonVerdict,
+        events: matchRun.eventCount,
       },
       mismatchRun: {
         attemptId: mismatchRun.attemptId,
         comparisonId: mismatchRun.comparisonId,
         verdict: mismatchRun.detail.comparisonVerdict,
         findings: mismatchRun.detail.findingsTotal,
+        events: mismatchRun.eventCount,
       },
       urls: {
         overview: `${webBase}/`,

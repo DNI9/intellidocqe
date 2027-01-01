@@ -7,6 +7,7 @@ export function toneForStatus(value: string | null | undefined): PillTone {
     case 'ready':
     case 'READY':
     case 'completed':
+    case 'success':
     case 'ok':
       return 'pass';
     case 'mismatch':
@@ -60,6 +61,8 @@ export function labelForStatus(value: string | null | undefined): string {
     case 'ready':
     case 'READY':
       return 'Ready';
+    case 'success':
+      return 'Success';
     case 'ok':
       return 'Healthy';
     case 'error':
