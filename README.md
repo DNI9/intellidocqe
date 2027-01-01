@@ -153,6 +153,7 @@ The API binds to host loopback on port `3000`; put HTTPS in front before public 
 
 ## Documentation index
 
+- [`docs/workflow-testing-manual.md`](docs/workflow-testing-manual.md) — end-to-end manual for driving workflows via API and verifying results in the UI.
 - [`docs/openapi.json`](docs/openapi.json) — generated OpenAPI 3.1 contract (browse via `/docs`).
 - [`docs/automation-ingestion-api.md`](docs/automation-ingestion-api.md) — `v1` ingestion workflow and non-blocking status model.
 - [`docs/baseline-api.md`](docs/baseline-api.md) — baseline CRUD, immutable revisions, and PDF upload/download.
