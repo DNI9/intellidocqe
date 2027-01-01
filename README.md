@@ -11,7 +11,7 @@ Until centralized authentication lands (Phase 9), all functional routes (`/api/v
 
 ## Quickstart (full local backend)
 
-1. **Install dependencies:**
+1. **Install dependencies (backend and web workspaces):**
 
    ```sh
    npm ci
@@ -61,18 +61,25 @@ Until centralized authentication lands (Phase 9), all functional routes (`/api/v
    npm run dev
    ```
 
-   Or run them separately in terminals:
+   Or run them separately in two terminals:
 
    ```sh
    npm run dev:api
    npm run dev:worker
-   npm run dev:web
    ```
 
    App changes reload automatically. Restart after editing shared packages under `packages/`.
 
-7. **Verify everything is running:**
-   - Web UI (dev proxy to API): `http://127.0.0.1:5173`
+7. **Start the web UI (optional, separate terminal):**
+
+   ```sh
+   npm run dev:web
+   ```
+
+   `npm run dev` only starts the API and worker. The Vite dev server binds to `http://127.0.0.1:5173` and proxies `/health`, `/ready`, `/api`, `/openapi.json`, and `/docs` to `http://127.0.0.1:3000` (override with `VITE_API_PROXY_TARGET`).
+
+8. **Verify everything is running:**
+   - Web UI (when `npm run dev:web` is running): `http://127.0.0.1:5173`
    - Liveness: `curl http://127.0.0.1:3000/health` → `{"status":"ok"}`
    - Readiness: `curl http://127.0.0.1:3000/ready` → `{"status":"ready","database":"ok","storage":"ok"}` (or `unconfigured` when `DATABASE_URL` / `ARTIFACT_STORAGE_DIR` are unset)
    - Interactive API docs (Scalar UI): `http://127.0.0.1:3000/docs`
@@ -116,6 +123,8 @@ Additional commands:
 - `npm run test:db --workspace=@intellidocqe/persistence` — PostgreSQL integration tests (requires disposable DB + `DATABASE_URL`).
 - `npm run test:e2e` — full HTTP + worker + crash-recovery release suite (requires `DATABASE_URL`).
 - `npm run cleanup:orphans` — sweep stale temp/unreferenced files in `ARTIFACT_STORAGE_DIR`.
+- `npm run build:web` / `npm run typecheck:web` — build or typecheck only `apps/web`.
+- `npm run preview --workspace=@intellidocqe/web` — preview the built web UI at `http://127.0.0.1:4173`.
 - `npm run start --workspace=@intellidocqe/api` / `npm run start --workspace=@intellidocqe/worker` — run compiled builds.
 
 `npm ci` installs a pre-commit hook (`husky` + `lint-staged`) that runs ESLint and Prettier on staged files. Install scripts are allow-listed per package version in `package.json` (`allowScripts`).
