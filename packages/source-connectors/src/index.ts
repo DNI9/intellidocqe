@@ -27,7 +27,11 @@ export function createLocalFolderSource(
 
     try {
       const rootPath = await realpath(root);
-      if (rootPath !== root) throw new DocumentError('UNAVAILABLE');
+      const rootMismatch =
+        process.platform === 'win32'
+          ? rootPath.toLowerCase() !== root.toLowerCase()
+          : rootPath !== root;
+      if (rootMismatch) throw new DocumentError('UNAVAILABLE');
 
       // Reject symlinks, hard links, directories and other special files.
       const entry = await lstat(target);

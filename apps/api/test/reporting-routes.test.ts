@@ -395,3 +395,56 @@ it('returns 404 before opening SSE streams when project or attempt is missing', 
   expect(missingAttempt.status).toBe(404);
   expect(await missingAttempt.json()).toEqual({ code: 'NOT_FOUND' });
 });
+
+it('streams SSE snapshot events and stays healthy after abrupt client disconnect', async () => {
+  const summary: ProjectSummary = {
+    projectId,
+    projectKey: 'DEMO',
+    name: 'Demo',
+    testCaseCount: 1,
+    automation: {
+      totalAttempts: 1,
+      running: 0,
+      passed: 1,
+      failed: 0,
+      blocked: 0,
+      skipped: 0,
+    },
+    comparison: {
+      totalComparisons: 1,
+      queued: 0,
+      waiting: 0,
+      running: 0,
+      completed: 1,
+      failed: 0,
+      timedOut: 0,
+      match: 1,
+      mismatch: 0,
+      matchRate: 1,
+    },
+    nodes: [],
+  };
+  const reports = makeReports({
+    getProjectSummary: vi.fn(async () => summary),
+    listProjectEvents: vi.fn(async () => ({ items: [], nextCursor: null })),
+  });
+  const base = await start(reports);
+
+  const controller = new AbortController();
+  const res = await fetch(`${base}/projects/${projectId}/stream`, {
+    signal: controller.signal,
+  });
+  expect(res.status).toBe(200);
+  expect(res.headers.get('content-type')).toContain('text/event-stream');
+  const reader = res.body?.getReader();
+  expect(reader).toBeDefined();
+  const first = await reader!.read();
+  const chunk = Buffer.from(first.value ?? []).toString('utf8');
+  expect(chunk).toContain('event: snapshot');
+  expect(chunk).toContain('"projectKey":"DEMO"');
+  controller.abort();
+
+  // Subsequent request must still succeed cleanly with no leaked/crashed handler.
+  const followUp = await fetch(`${base}/projects/${projectId}/summary`);
+  expect(followUp.status).toBe(200);
+});

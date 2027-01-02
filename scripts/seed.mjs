@@ -344,11 +344,18 @@ async function ensureTestCase(projectId, nodeId, caseKey, name) {
   return created.json;
 }
 
+let cachedBindings = null;
 async function ensureBinding(testCaseId, scenarioKey, tag) {
-  const resolved = await httpJson(
-    `${apiBase}/api/v1/mvp/automation-bindings/resolve?framework=${encodeURIComponent(framework)}&repository=${encodeURIComponent(repository)}&tag=${encodeURIComponent(tag)}`,
+  if (!cachedBindings) {
+    const list = await httpJson(`${apiBase}/api/v1/mvp/automation_bindings`);
+    assert.equal(list.status, 200, list.text);
+    cachedBindings = list.json;
+  }
+  const existing = cachedBindings.find(
+    (b) =>
+      b.framework === framework && b.repository === repository && b.tag === tag,
   );
-  if (resolved.status === 200) return resolved.json;
+  if (existing) return existing;
 
   const created = await httpJson(`${apiBase}/api/v1/mvp/automation_bindings`, {
     method: 'POST',
@@ -361,7 +368,20 @@ async function ensureBinding(testCaseId, scenarioKey, tag) {
     }),
   });
   assert.equal(created.status, 201, created.text);
+  cachedBindings.push(created.json);
   return created.json;
+}
+
+function formatError(err) {
+  if (!(err instanceof Error)) return String(err);
+  const cause = err.cause;
+  if (cause && typeof cause === 'object') {
+    const code = 'code' in cause ? String(cause.code) : '';
+    const msg = 'message' in cause ? String(cause.message) : '';
+    const detail = [code, msg].filter(Boolean).join(': ');
+    if (detail) return `${err.message} (${detail})`;
+  }
+  return err.message;
 }
 
 async function ensureBaselineWithVersions(
@@ -424,24 +444,40 @@ async function ensureBaselineWithVersions(
 
 async function waitForComparison(runId) {
   const deadline = Date.now() + pollTimeoutMs;
+  let lastTransientError = null;
+  let warnedTransient = false;
   while (Date.now() < deadline) {
-    const res = await httpJson(
-      `${apiBase}/api/v1/reports/comparisons/${runId}`,
-    );
-    if (res.status === 200) {
-      const status = res.json.comparisonStatus;
-      if (
-        status === 'completed' ||
-        status === 'failed' ||
-        status === 'timed_out'
-      ) {
-        return res.json;
+    try {
+      const res = await httpJson(
+        `${apiBase}/api/v1/reports/comparisons/${runId}`,
+      );
+      lastTransientError = null;
+      if (res.status === 200) {
+        const status = res.json.comparisonStatus;
+        if (
+          status === 'completed' ||
+          status === 'failed' ||
+          status === 'timed_out'
+        ) {
+          return res.json;
+        }
+      }
+    } catch (err) {
+      lastTransientError = err;
+      if (!warnedTransient) {
+        warnedTransient = true;
+        console.warn(
+          `[seed] Transient error polling ${runId}, retrying: ${formatError(err)}`,
+        );
       }
     }
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 400));
   }
+  const suffix = lastTransientError
+    ? ` Last error: ${formatError(lastTransientError)}`
+    : '';
   throw new Error(
-    `Timed out waiting for comparison ${runId} after ${pollTimeoutMs}ms. Make sure the worker is running (npm run dev:worker).`,
+    `Timed out waiting for comparison ${runId} after ${pollTimeoutMs}ms. Make sure the API and worker are running (npm run dev).${suffix}`,
   );
 }
 
@@ -933,9 +969,14 @@ curl -sS -X POST ${apiBase}/api/v1/triggers \\
     "sourceReference": "'"$DOC_ID"'",
     "exampleKey": "manual-invalid-pdf"
   }' | jq`);
+  if (process.platform === 'win32') {
+    console.log(
+      '\n(Tip: run the cp/mv commands in Git Bash/WSL, or replace them with Copy-Item / Move-Item in PowerShell.)',
+    );
+  }
 }
 
 main().catch((err) => {
-  console.error('[seed] Failed:', err.message ?? err);
+  console.error('[seed] Failed:', formatError(err));
   process.exitCode = 1;
 });

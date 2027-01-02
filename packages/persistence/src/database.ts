@@ -14,7 +14,11 @@ export function openDatabase(connectionString: string): {
   database: Database;
   close: () => Promise<void>;
 } {
-  const pool = new Pool({ connectionString, connectionTimeoutMillis: 5_000 });
+  const pool = new Pool({
+    connectionString,
+    max: 20,
+    connectionTimeoutMillis: 5_000,
+  });
   pool.on('error', () => {
     process.emitWarning('PostgreSQL idle connection failed and was removed');
   });
